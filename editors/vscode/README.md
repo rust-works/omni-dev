@@ -224,6 +224,21 @@ effects. Every launch creates a fresh terminal docked as an **editor tab**.
   own title instead. It checks that both zsh and pi are available before
   creating a terminal and explains how to install the missing tool if either
   check fails.
+- **Launch Antigravity** appears in the dropdown only when Antigravity (the
+  `agy` CLI, or the executable configured by
+  `omniDevWorktrees.antigravityCommand`) is installed. It checks standard
+  install locations (such as `~/.local/bin` and Homebrew) and falls back to a
+  login-shell lookup so GUI-launched windows detect it reliably without
+  blocking activation. Concurrent terminals initially use `Antigravity`,
+  `Antigravity 2`, and so on, preserving dynamic OSC title updates. Invoking
+  the command when `agy` is unavailable reports an actionable error without
+  creating a terminal tab.
+- **Launch zsh** appears in the dropdown only when `zsh` is installed. Each
+  selection opens a fresh interactive login `zsh` editor-tab terminal (`-l`) in
+  the active workspace folder with no extra command sent, using `zsh`, `zsh 2`,
+  and so on as initial titles while preserving OSC title updates. Invoking the
+  command when `zsh` is unavailable reports an actionable error without
+  creating a terminal tab.
 
 The extension defaults **Terminal › Integrated › Tabs: Title**
 (`terminal.integrated.tabs.title`) to `${sequence}`, so tabs follow titles
@@ -272,6 +287,7 @@ involved — so it works even when the omni-dev daemon is not running.
 | `omniDevWorktrees.socketPath` | `""` | Override the daemon control-socket path (mirrors the daemon's `--socket`). Empty uses the computed default `<data_dir>/omni-dev/daemon.sock`. |
 | `omniDevWorktrees.heartbeatSeconds` | `10` | Seconds between heartbeats. The daemon reaps a window after 30s of silence, so keep this well under 30. |
 | `omniDevWorktrees.claudeCommand` | `"claude"` | Command run by **Agent: Launch Claude Code**. A shell prefix such as `proxy && claude` is allowed. |
+| `omniDevWorktrees.antigravityCommand` | `"agy"` | Command run by **Agent: Launch Antigravity**. A shell prefix such as `proxy && agy` is allowed. |
 
 ## Development
 

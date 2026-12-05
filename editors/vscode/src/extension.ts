@@ -6,6 +6,7 @@
 import { randomUUID } from "crypto";
 import { execFile } from "child_process";
 import { constants as fsConstants, promises as fs } from "fs";
+import * as os from "os";
 import * as path from "path";
 import { promisify } from "util";
 import * as vscode from "vscode";
@@ -51,8 +52,16 @@ import {
   nextPiTerminalName,
   piLaunchCommand,
   resolvePiTitleMode,
-  zshSearchPaths,
 } from "./pi";
+import {
+  AntigravityProbes,
+  antigravityFallbackPaths,
+  checkAntigravityLaunch,
+  loginShellProbeSpec,
+  nextAntigravityTerminalName,
+  pathExecutableCandidates,
+} from "./antigravity";
+import { checkZshLaunch, nextZshTerminalName, zshSearchPaths } from "./zsh";
 import { PI_TITLE_FALLBACK_ENV } from "./piTitle";
 import { agentTerminalIdentity, agentTerminalOptions } from "./agentTerminal";
 import { moveClaudeSessionHere } from "./moveSessionCommand";
@@ -124,6 +133,15 @@ const SHOW_PR_KEY = "omniDevWorktrees.showPullRequests";
 const CAN_REPOSITION_KEY = "omniDevWorktrees.canReposition";
 
 /**
+ * The `when`-clause context keys gating **Launch Antigravity** and **Launch zsh**
+ * in the editor title-bar Agent dropdown (#2272). Populated asynchronously on
+ * activation (without blocking `activate()`) and refreshed on
+ * `antigravityCommand` changes or explicit command invocations.
+ */
+const HAS_ANTIGRAVITY_KEY = "omniDevWorktrees.hasAntigravity";
+const HAS_ZSH_KEY = "omniDevWorktrees.hasZsh";
+
+/**
  * How close (ms) two clicks on the same item must be to count as a double-click.
  * The TreeView API has no native double-click event (single click only selects),
  * so `onItemClicked` implements this manually.
@@ -146,6 +164,9 @@ let windowKey: string;
 let piTitleExtensionPath: string;
 let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 let output: vscode.OutputChannel | undefined;
+let extensionActive = false;
+let antigravityCheckGeneration = 0;
+let zshCheckGeneration = 0;
 
 // --- Tree-view UI state ------------------------------------------------------
 let treeView: vscode.TreeView<TreeElement> | undefined;
@@ -521,6 +542,7 @@ async function heartbeat(): Promise<void> {
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  extensionActive = true;
   windowKey = randomUUID();
   piTitleExtensionPath = context.asAbsolutePath("dist/pi-title.mjs");
   output = vscode.window.createOutputChannel("omni-dev");
@@ -572,10 +594,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   // The window-level Agent title-bar menu is independent of the tree view below,
   // so its launchers work regardless of tree state.
+  void vscode.commands.executeCommand("setContext", HAS_ANTIGRAVITY_KEY, false);
+  void vscode.commands.executeCommand("setContext", HAS_ZSH_KEY, false);
   context.subscriptions.push(
     vscode.commands.registerCommand("omniDevWorktrees.openClaude", () => openClaude()),
     vscode.commands.registerCommand("omniDevWorktrees.openPi", () => void openPi()),
+    vscode.commands.registerCommand(
+      "omniDevWorktrees.openAntigravity",
+      () => void openAntigravity(),
+    ),
+    vscode.commands.registerCommand("omniDevWorktrees.openZsh", () => void openZsh()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration(`${CONFIG_SECTION}.antigravityCommand`)) {
+        void refreshAntigravityAvailability();
+      }
+    }),
   );
+  // Detect optional launchers without blocking activation (#2272).
+  void refreshLauncherAvailability();
 
   // The reporter above runs regardless; the tree view is the new UI layer.
   setupTreeView(context);
@@ -1178,6 +1214,20 @@ async function runOne(
 }
 
 /**
+ * Picks the workspace folder of the active file editor when it sits in one,
+ * falling back to the first open folder (or `undefined` when no folder is open).
+ */
+function activeWorkspaceCwd(): string | undefined {
+  const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+  const activeUri = vscode.window.activeTextEditor?.document.uri;
+  const activeFolder =
+    activeUri && activeUri.scheme === "file"
+      ? vscode.workspace.getWorkspaceFolder(activeUri)?.uri.fsPath
+      : undefined;
+  return resolveClaudeCwd(folders, activeFolder);
+}
+
+/**
  * The "Open Claude Code" title-bar button (#1322, #1347). On **every** click opens
  * a new terminal docked as an **editor tab** (not the bottom panel) running the
  * Claude Code CLI — concurrent sessions in one window are a normal way to work, so
@@ -1189,13 +1239,7 @@ async function runOne(
  * daemon-independent — a plain `createTerminal`, no socket involved.
  */
 function openClaude(): void {
-  const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
-  const activeUri = vscode.window.activeTextEditor?.document.uri;
-  const activeFolder =
-    activeUri && activeUri.scheme === "file"
-      ? vscode.workspace.getWorkspaceFolder(activeUri)?.uri.fsPath
-      : undefined;
-  const cwd = resolveClaudeCwd(folders, activeFolder);
+  const cwd = activeWorkspaceCwd();
   const command = resolveClaudeCommand(config().get<string>("claudeCommand"));
   const name = nextClaudeTerminalName(vscode.window.terminals.map((t) => t.name));
 
@@ -1209,23 +1253,121 @@ function openClaude(): void {
   terminal.sendText(command, true);
 }
 
+/** Whether `candidate` exists as a regular file and is executable. */
+async function isExecutableFile(candidate: string): Promise<boolean> {
+  try {
+    if (!(await fs.stat(candidate)).isFile()) {
+      return false;
+    }
+    await fs.access(candidate, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Returns the first candidate path that exists and is executable. */
+async function findFirstExecutable(candidates: readonly string[]): Promise<string | undefined> {
+  for (const candidate of candidates) {
+    if (await isExecutableFile(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Finds zsh in the extension host's PATH or standard Unix locations. Terminal
  * shell paths must be absolute, so resolve it before passing it to VS Code.
  */
 async function findZshExecutable(): Promise<string | undefined> {
-  for (const candidate of zshSearchPaths(process.platform, process.env.PATH)) {
-    try {
-      if (!(await fs.stat(candidate)).isFile()) {
-        continue;
-      }
-      await fs.access(candidate, fsConstants.X_OK);
-      return candidate;
-    } catch {
-      // Try the next PATH entry.
-    }
+  return findFirstExecutable(zshSearchPaths(process.platform, process.env.PATH));
+}
+
+/**
+ * Probes whether `commandName` is available in a login shell, with a bounded
+ * 5-second timeout so slow shell rc files cannot hang the extension.
+ */
+async function canRunInLoginShell(commandName: string): Promise<boolean> {
+  const envShell = process.env.SHELL?.trim();
+  const usableEnvShell = envShell && (await isExecutableFile(envShell)) ? envShell : undefined;
+  const zshPath = await findZshExecutable();
+  const spec = loginShellProbeSpec(process.platform, usableEnvShell, zshPath, commandName);
+  if (!spec) {
+    return false;
   }
-  return undefined;
+  try {
+    await execFileAsync(spec.shellPath, spec.args, { timeout: 5_000 });
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && "killed" in error && error.killed) {
+      throw new Error("login shell startup exceeded 5 seconds; check your shell startup files.");
+    }
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      (error.code === 1 || error.code === 127)
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function antigravityProbes(cwd?: string): AntigravityProbes {
+  const home = os.homedir();
+  return {
+    home,
+    cwd,
+    findInPath: (name) =>
+      findFirstExecutable(pathExecutableCandidates(name, process.platform, process.env.PATH)),
+    findInFallbackPaths: () =>
+      findFirstExecutable(antigravityFallbackPaths(process.platform, home)),
+    isExecutableFile,
+    canRunInLoginShell,
+  };
+}
+
+function setLauncherContext(key: string, value: boolean): void {
+  if (!extensionActive) {
+    return;
+  }
+  void vscode.commands.executeCommand("setContext", key, value);
+}
+
+/** Refreshes `omniDevWorktrees.hasAntigravity` without blocking activation. */
+async function refreshAntigravityAvailability(): Promise<void> {
+  const generation = ++antigravityCheckGeneration;
+  let available = false;
+  try {
+    const check = await checkAntigravityLaunch(
+      config().get<string>("antigravityCommand"),
+      antigravityProbes(activeWorkspaceCwd()),
+      { resolveFallbackCommand: false },
+    );
+    available = check.kind === "ready";
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    output?.appendLine(`antigravity availability check failed: ${detail}`);
+  }
+  if (generation === antigravityCheckGeneration) {
+    setLauncherContext(HAS_ANTIGRAVITY_KEY, available);
+  }
+}
+
+/** Refreshes `omniDevWorktrees.hasZsh` without blocking activation. */
+async function refreshZshAvailability(): Promise<void> {
+  const generation = ++zshCheckGeneration;
+  const available = (await checkZshLaunch(findZshExecutable)).kind === "ready";
+  if (generation === zshCheckGeneration) {
+    setLauncherContext(HAS_ZSH_KEY, available);
+  }
+}
+
+/** Refreshes conditional Agent menu visibility keys concurrently. */
+async function refreshLauncherAvailability(): Promise<void> {
+  await Promise.all([refreshAntigravityAvailability(), refreshZshAvailability()]);
 }
 
 /**
@@ -1275,13 +1417,7 @@ async function openPi(): Promise<void> {
     return;
   }
 
-  const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
-  const activeUri = vscode.window.activeTextEditor?.document.uri;
-  const activeFolder =
-    activeUri && activeUri.scheme === "file"
-      ? vscode.workspace.getWorkspaceFolder(activeUri)?.uri.fsPath
-      : undefined;
-  const cwd = resolveClaudeCwd(folders, activeFolder);
+  const cwd = activeWorkspaceCwd();
   const name = nextPiTerminalName(vscode.window.terminals.map((terminal) => terminal.name));
   const titleMode = resolvePiTitleMode(config().get<string>("piTabTitle"));
   const agentOptions = agentTerminalOptions("pi", name);
@@ -1296,6 +1432,79 @@ async function openPi(): Promise<void> {
   });
   terminal.show();
   terminal.sendText(piLaunchCommand(titleMode, piTitleExtensionPath), true);
+}
+
+/**
+ * Launches a fresh Antigravity CLI session in an editor-area terminal (#2272).
+ * Preflights the configured `omniDevWorktrees.antigravityCommand` (default `agy`)
+ * before creating a terminal so missing installations report an actionable error
+ * without leaving an unusable tab behind.
+ */
+async function openAntigravity(): Promise<void> {
+  const cwd = activeWorkspaceCwd();
+  const generation = ++antigravityCheckGeneration;
+  let launch: Awaited<ReturnType<typeof checkAntigravityLaunch>>;
+  try {
+    launch = await checkAntigravityLaunch(
+      config().get<string>("antigravityCommand"),
+      antigravityProbes(cwd),
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    void vscode.window.showErrorMessage(`omni-dev: Could not check Antigravity: ${detail}`);
+    return;
+  }
+  if (generation === antigravityCheckGeneration) {
+    setLauncherContext(HAS_ANTIGRAVITY_KEY, launch.kind === "ready");
+  }
+  if (launch.kind === "missing") {
+    const detail =
+      launch.missing === "agy"
+        ? "Antigravity (`agy`) is unavailable. Install the `agy` CLI or configure `omniDevWorktrees.antigravityCommand`."
+        : `\`${launch.missing}\` is unavailable. Install it or update \`omniDevWorktrees.antigravityCommand\`.`;
+    void vscode.window.showErrorMessage(`omni-dev: ${detail}`);
+    return;
+  }
+
+  const name = nextAntigravityTerminalName(vscode.window.terminals.map((terminal) => terminal.name));
+  const terminal = vscode.window.createTerminal({
+    ...agentTerminalOptions("antigravity", name),
+    cwd,
+    location: vscode.TerminalLocation.Editor,
+    iconPath: new vscode.ThemeIcon("telescope"),
+  });
+  terminal.show();
+  terminal.sendText(launch.command, true);
+}
+
+/**
+ * Launches a fresh interactive login `zsh` shell in an editor-area terminal
+ * (#2272), without sending any extra command text.
+ */
+async function openZsh(): Promise<void> {
+  const generation = ++zshCheckGeneration;
+  const launch = await checkZshLaunch(findZshExecutable);
+  if (generation === zshCheckGeneration) {
+    setLauncherContext(HAS_ZSH_KEY, launch.kind === "ready");
+  }
+  if (launch.kind === "missing-zsh") {
+    void vscode.window.showErrorMessage(
+      "omni-dev: zsh is unavailable. Install zsh or add it to PATH to launch zsh.",
+    );
+    return;
+  }
+
+  const cwd = activeWorkspaceCwd();
+  const name = nextZshTerminalName(vscode.window.terminals.map((terminal) => terminal.name));
+  const terminal = vscode.window.createTerminal({
+    ...agentTerminalOptions("zsh", name),
+    cwd,
+    shellPath: launch.zshPath,
+    shellArgs: ["-l"],
+    location: vscode.TerminalLocation.Editor,
+    iconPath: new vscode.ThemeIcon("terminal"),
+  });
+  terminal.show();
 }
 
 /**
@@ -2030,6 +2239,7 @@ function rememberWorktreePaths(repos: TreeRepoPayload[]): void {
 }
 
 export async function deactivate(): Promise<void> {
+  extensionActive = false;
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = undefined;
