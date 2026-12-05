@@ -91,99 +91,120 @@ export function formatExecutableForShell(filePath: string): string {
   return quoteForZsh(filePath);
 }
 
+export interface CommandSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
 export type CommandTarget =
   | { readonly kind: "path"; readonly path: string; readonly display: string }
   | { readonly kind: "bare"; readonly name: string };
 
+interface ExtractedTarget {
+  readonly target: CommandTarget;
+  readonly span: CommandSpan;
+}
+
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const ENV_FLAGS_WITH_ARG = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
 const SHELL_PREFIX_KEYWORDS = new Set(["!", "time", "builtin", "command", "exec", "nohup"]);
+const DOUBLE_QUOTE_ESCAPABLE = new Set(['"', "\\", "$", "`", "\n"]);
+
+interface CommandSegment {
+  readonly text: string;
+  readonly offset: number;
+}
+
+interface ParsedToken {
+  readonly raw: string;
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+}
 
 /** Splits a shell command line into segments separated by unquoted `&&`, `||`, `;`, or `|`. */
-function splitCommandSegments(command: string): string[] {
-  const segments: string[] = [];
-  let current = "";
+function splitCommandSegments(command: string, allowUnquotedBackslash: boolean): CommandSegment[] {
+  const segments: CommandSegment[] = [];
+  let segStart = 0;
   let quote: "'" | '"' | undefined;
   let escaped = false;
 
   for (let i = 0; i < command.length; i += 1) {
     const ch = command[i];
     if (escaped) {
-      current += ch;
       escaped = false;
       continue;
     }
     if (quote === "'") {
-      current += ch;
       if (ch === "'") {
         quote = undefined;
       }
       continue;
     }
     if (quote === '"') {
-      current += ch;
-      if (ch === "\\") {
+      if (ch === "\\" && i + 1 < command.length && DOUBLE_QUOTE_ESCAPABLE.has(command[i + 1])) {
         escaped = true;
       } else if (ch === '"') {
         quote = undefined;
       }
       continue;
     }
-    if (ch === "\\") {
-      current += ch;
+    if (ch === "\\" && allowUnquotedBackslash) {
       escaped = true;
       continue;
     }
     if (ch === "'" || ch === '"') {
-      current += ch;
       quote = ch;
       continue;
     }
     if (ch === ";" || ch === "|") {
-      segments.push(current);
-      current = "";
+      segments.push({ text: command.slice(segStart, i), offset: segStart });
       if (ch === "|" && command[i + 1] === "|") {
         i += 1;
       }
+      segStart = i + 1;
       continue;
     }
     if (ch === "&" && command[i + 1] === "&") {
-      segments.push(current);
-      current = "";
+      segments.push({ text: command.slice(segStart, i), offset: segStart });
       i += 1;
-      continue;
+      segStart = i + 1;
     }
-    current += ch;
   }
-  segments.push(current);
+  segments.push({ text: command.slice(segStart), offset: segStart });
   return segments;
 }
 
-/** Splits one segment into shell tokens, unquoting single/double quotes and backslashes. */
-function tokenizeSegment(segment: string): { raw: string; value: string }[] {
-  const tokens: { raw: string; value: string }[] = [];
+/** Splits one segment into shell tokens with source offsets, respecting POSIX quoting rules. */
+function tokenizeSegment(segment: CommandSegment, allowUnquotedBackslash: boolean): ParsedToken[] {
+  const tokens: ParsedToken[] = [];
+  const text = segment.text;
   let raw = "";
   let value = "";
-  let inToken = false;
+  let tokenStart = -1;
   let quote: "'" | '"' | undefined;
   let escaped = false;
 
-  const push = () => {
-    if (inToken) {
-      tokens.push({ raw, value });
+  const push = (endIndex: number) => {
+    if (tokenStart !== -1) {
+      tokens.push({
+        raw,
+        value,
+        start: segment.offset + tokenStart,
+        end: segment.offset + endIndex,
+      });
       raw = "";
       value = "";
-      inToken = false;
+      tokenStart = -1;
     }
   };
 
-  for (let i = 0; i < segment.length; i += 1) {
-    const ch = segment[i];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
     if (escaped) {
       raw += ch;
       value += ch;
       escaped = false;
-      inToken = true;
       continue;
     }
     if (quote === "'") {
@@ -197,7 +218,7 @@ function tokenizeSegment(segment: string): { raw: string; value: string }[] {
     }
     if (quote === '"') {
       raw += ch;
-      if (ch === "\\") {
+      if (ch === "\\" && i + 1 < text.length && DOUBLE_QUOTE_ESCAPABLE.has(text[i + 1])) {
         escaped = true;
       } else if (ch === '"') {
         quote = undefined;
@@ -207,42 +228,39 @@ function tokenizeSegment(segment: string): { raw: string; value: string }[] {
       continue;
     }
     if (/\s/.test(ch)) {
-      push();
+      push(i);
       continue;
     }
-    if (ch === "\\") {
+    if (tokenStart === -1) {
+      tokenStart = i;
+    }
+    if (ch === "\\" && allowUnquotedBackslash) {
       raw += ch;
       escaped = true;
-      inToken = true;
       continue;
     }
     if (ch === "'" || ch === '"') {
       raw += ch;
       quote = ch;
-      inToken = true;
       continue;
     }
     raw += ch;
     value += ch;
-    inToken = true;
   }
-  push();
+  push(text.length);
   return tokens;
 }
 
-/**
- * Extracts the executable target(s) from a configured command string so
- * preflight can verify availability before creating a terminal tab.
- *
- * Handles leading `VAR=val` assignments, `env` prefixes, single/double quotes,
- * `~/` home paths, and chained shell commands (`&&`, `||`, `;`, `|`).
- */
-export function extractCommandTargets(command: string, home: string): CommandTarget[] {
-  const targets: CommandTarget[] = [];
-  const seen = new Set<string>();
+function extractCommandTargetsWithSpans(
+  command: string,
+  home: string,
+  platform: NodeJS.Platform,
+): ExtractedTarget[] {
+  const allowUnquotedBackslash = platform !== "win32";
+  const extracted: ExtractedTarget[] = [];
 
-  for (const segment of splitCommandSegments(command)) {
-    const tokens = tokenizeSegment(segment);
+  for (const segment of splitCommandSegments(command, allowUnquotedBackslash)) {
+    const tokens = tokenizeSegment(segment, allowUnquotedBackslash);
     let idx = 0;
     while (idx < tokens.length) {
       const token = tokens[idx];
@@ -271,19 +289,42 @@ export function extractCommandTargets(command: string, home: string): CommandTar
         continue;
       }
       if (SHELL_PREFIX_KEYWORDS.has(token.value) && idx + 1 < tokens.length) {
+        const keyword = token.value;
         idx += 1;
+        while (idx < tokens.length) {
+          const arg = tokens[idx];
+          if (arg.value === "--") {
+            idx += 1;
+            break;
+          }
+          if (keyword === "exec" && arg.value === "-a") {
+            idx += 2;
+            continue;
+          }
+          if (arg.value.startsWith("-")) {
+            idx += 1;
+            continue;
+          }
+          break;
+        }
         continue;
       }
       break;
     }
 
-    const head = tokens[idx]?.value;
+    const headToken = tokens[idx];
+    const head = headToken?.value;
     if (!head) {
       continue;
     }
 
+    const unquotedTilde =
+      !headToken.raw.startsWith("'") &&
+      !headToken.raw.startsWith('"') &&
+      !headToken.raw.startsWith("\\");
+
     let target: CommandTarget;
-    if ((head === "~" || head.startsWith("~/")) && home) {
+    if (unquotedTilde && (head === "~" || head.startsWith("~/")) && home) {
       const expanded = head === "~" ? home : path.posix.join(home, head.slice(2));
       target = { kind: "path", path: expanded, display: head };
     } else if (head.includes("/") || head.includes("\\")) {
@@ -292,6 +333,29 @@ export function extractCommandTargets(command: string, home: string): CommandTar
       target = { kind: "bare", name: head };
     }
 
+    extracted.push({ target, span: { start: headToken.start, end: headToken.end } });
+  }
+
+  return extracted;
+}
+
+/**
+ * Extracts the unique executable target(s) from a configured command string so
+ * preflight can verify availability before creating a terminal tab.
+ *
+ * Handles leading `VAR=val` assignments, `env` and shell-keyword prefixes,
+ * single/double quotes, unquoted `~/` home paths, and chained shell commands
+ * (`&&`, `||`, `;`, `|`).
+ */
+export function extractCommandTargets(
+  command: string,
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): CommandTarget[] {
+  const targets: CommandTarget[] = [];
+  const seen = new Set<string>();
+
+  for (const { target } of extractCommandTargetsWithSpans(command, home, platform)) {
     const key = target.kind === "path" ? `path:${target.path}` : `bare:${target.name}`;
     if (!seen.has(key)) {
       seen.add(key);
@@ -302,17 +366,33 @@ export function extractCommandTargets(command: string, home: string): CommandTar
   return targets;
 }
 
+/** Replaces the given non-overlapping spans with `replacement` (right-to-left). */
+function replaceSpans(text: string, spans: readonly CommandSpan[], replacement: string): string {
+  const ordered = [...spans].sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const span of ordered) {
+    out = out.slice(0, span.start) + replacement + out.slice(span.end);
+  }
+  return out;
+}
+
 export interface LoginShellProbeSpec {
   readonly shellPath: string;
   readonly args: string[];
 }
 
-const KNOWN_POSIX_SHELLS = new Set(["zsh", "bash", "sh", "dash", "ksh", "fish"]);
+const SUPPORTED_LOGIN_SHELLS = new Set(["zsh", "bash", "sh", "dash", "ksh", "fish"]);
+
+/** Whether `shellPath`'s basename is a login shell supported by {@link loginShellProbeSpec}. */
+export function isSupportedLoginShell(shellPath: string | undefined): boolean {
+  const trimmed = shellPath?.trim();
+  return Boolean(trimmed && SUPPORTED_LOGIN_SHELLS.has(path.posix.basename(trimmed)));
+}
 
 /**
- * Picks the login shell and argv to probe `command -v -- <commandName>`.
- * Uses interactive login (`-lic`) for `zsh`/`bash` so `.zshrc`/`.bashrc` PATH
- * additions and aliases are visible, and `-lc` for `sh`/`dash`/`ksh`/`fish`.
+ * Picks the login shell and argv to probe whether `commandName` can run.
+ * Uses interactive login (`-lic`) for `zsh`, `bash`, and `fish` so rc/config
+ * PATH additions and aliases/functions are visible, and `-lc` for `sh`/`dash`/`ksh`.
  */
 export function loginShellProbeSpec(
   platform: NodeJS.Platform,
@@ -325,16 +405,15 @@ export function loginShellProbeSpec(
   }
 
   const trimmedShell = shellEnv?.trim();
-  const envBase = trimmedShell ? path.posix.basename(trimmedShell) : "";
   const shellPath =
-    trimmedShell && KNOWN_POSIX_SHELLS.has(envBase)
+    trimmedShell && isSupportedLoginShell(trimmedShell)
       ? trimmedShell
       : zshPath || "/bin/sh";
   const base = path.posix.basename(shellPath);
 
   if (base === "fish") {
     const fishQuoted = `'${commandName.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-    return { shellPath, args: ["-lc", `command -v -- ${fishQuoted} >/dev/null`] };
+    return { shellPath, args: ["-lic", `type -q -- ${fishQuoted}`] };
   }
 
   const flag = base === "zsh" || base === "bash" ? "-lic" : "-lc";
@@ -344,6 +423,7 @@ export function loginShellProbeSpec(
 export interface AntigravityProbes {
   readonly home: string;
   readonly cwd?: string;
+  readonly platform?: NodeJS.Platform;
   readonly findInPath: (name: string) => Promise<string | undefined>;
   readonly findInFallbackPaths: () => Promise<string | undefined>;
   readonly isExecutableFile: (filePath: string) => Promise<boolean>;
@@ -352,10 +432,11 @@ export interface AntigravityProbes {
 
 export interface AntigravityCheckOptions {
   /**
-   * When `true` (default, launch time), if default `agy` was only found in a
+   * When `true` (default, launch time), if bare `agy` was only found in a
    * fallback directory outside `PATH`, check whether the login shell resolves
-   * `agy`; if not, launch using the discovered absolute path. When `false`
-   * (activation menu-visibility check), skip that extra shell spawn.
+   * `agy`; if not, rewrite bare `agy` command tokens to the discovered absolute
+   * path. When `false` (activation menu-visibility check), skip that extra
+   * shell spawn once the fallback binary is found on disk.
    */
   readonly resolveFallbackCommand?: boolean;
 }
@@ -379,16 +460,28 @@ export async function checkAntigravityLaunch(
   options: AntigravityCheckOptions = {},
 ): Promise<AntigravityLaunchCheck> {
   const command = resolveAntigravityCommand(rawCommand);
-  const targets = extractCommandTargets(command, probes.home);
-  if (targets.length === 0) {
+  const platform = probes.platform ?? process.platform;
+  const extracted = extractCommandTargetsWithSpans(command, probes.home, platform);
+  if (extracted.length === 0) {
     return { kind: "missing", missing: command };
   }
 
-  const isDefaultCommand = command === DEFAULT_ANTIGRAVITY_COMMAND;
   const resolveFallbackCommand = options.resolveFallbackCommand ?? true;
+  const checked = new Set<string>();
+  const bareAgySpans: CommandSpan[] = [];
   let fallbackAgyPath: string | undefined;
 
-  for (const target of targets) {
+  for (const { target, span } of extracted) {
+    if (target.kind === "bare" && target.name === DEFAULT_ANTIGRAVITY_COMMAND) {
+      bareAgySpans.push(span);
+    }
+
+    const key = target.kind === "path" ? `path:${target.path}` : `bare:${target.name}`;
+    if (checked.has(key)) {
+      continue;
+    }
+    checked.add(key);
+
     if (target.kind === "path") {
       const candidate =
         !isAbsolutePath(target.path) && probes.cwd
@@ -419,7 +512,7 @@ export async function checkAntigravityLaunch(
     return { kind: "missing", missing: target.name };
   }
 
-  if (isDefaultCommand && fallbackAgyPath && resolveFallbackCommand) {
+  if (fallbackAgyPath && bareAgySpans.length > 0 && resolveFallbackCommand) {
     let shellHasAgy = false;
     try {
       shellHasAgy = await probes.canRunInLoginShell(DEFAULT_ANTIGRAVITY_COMMAND);
@@ -427,7 +520,10 @@ export async function checkAntigravityLaunch(
       shellHasAgy = false;
     }
     if (!shellHasAgy) {
-      return { kind: "ready", command: formatExecutableForShell(fallbackAgyPath) };
+      return {
+        kind: "ready",
+        command: replaceSpans(command, bareAgySpans, formatExecutableForShell(fallbackAgyPath)),
+      };
     }
   }
 

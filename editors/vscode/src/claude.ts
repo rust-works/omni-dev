@@ -2,6 +2,8 @@
 // `vscode`, so it runs under a plain Node process (`node --test out/`); the thin
 // `vscode`-facing launch/reuse wiring lives in `extension.ts`. See issue #1322.
 
+import { nextNumberedTerminalName } from "./agentTerminal";
+
 /** Fallback launch command when the `claudeCommand` setting is unset/blank. */
 export const DEFAULT_CLAUDE_COMMAND = "claude";
 
@@ -26,16 +28,7 @@ export const CLAUDE_TERMINAL_NAME = "Claude Code";
  * number.
  */
 export function nextClaudeTerminalName(existing: readonly string[]): string {
-  const taken = new Set(existing);
-  if (!taken.has(CLAUDE_TERMINAL_NAME)) {
-    return CLAUDE_TERMINAL_NAME;
-  }
-  for (let n = 2; ; n += 1) {
-    const candidate = `${CLAUDE_TERMINAL_NAME} ${n}`;
-    if (!taken.has(candidate)) {
-      return candidate;
-    }
-  }
+  return nextNumberedTerminalName(CLAUDE_TERMINAL_NAME, existing);
 }
 
 /**
