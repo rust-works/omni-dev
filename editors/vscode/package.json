@@ -200,6 +200,18 @@
         "title": "Launch pi.dev",
         "category": "omni-dev",
         "icon": "$(rocket)"
+      },
+      {
+        "command": "omniDevWorktrees.openAntigravity",
+        "title": "Launch Antigravity",
+        "category": "omni-dev",
+        "icon": "$(telescope)"
+      },
+      {
+        "command": "omniDevWorktrees.openZsh",
+        "title": "Launch zsh",
+        "category": "omni-dev",
+        "icon": "$(terminal)"
       }
     ],
     "submenus": [
@@ -420,6 +432,16 @@
         {
           "command": "omniDevWorktrees.openPi",
           "group": "navigation@2"
+        },
+        {
+          "command": "omniDevWorktrees.openAntigravity",
+          "when": "omniDevWorktrees.hasAntigravity",
+          "group": "navigation@3"
+        },
+        {
+          "command": "omniDevWorktrees.openZsh",
+          "when": "omniDevWorktrees.hasZsh",
+          "group": "navigation@4"
         }
       ]
     },
@@ -506,6 +528,11 @@
           "type": "string",
           "default": "claude",
           "markdownDescription": "Command run by **Agent: Launch Claude Code** (default `claude`). A shell prefix is allowed, e.g. `proxy && claude`."
+        },
+        "omniDevWorktrees.antigravityCommand": {
+          "type": "string",
+          "default": "agy",
+          "markdownDescription": "Command run by **Agent: Launch Antigravity** (default `agy`). A shell prefix is allowed, e.g. `proxy && agy`."
         },
         "omniDevWorktrees.piTabTitle": {
           "type": "string",
