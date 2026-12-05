@@ -8,6 +8,7 @@ import {
   checkAntigravityLaunch,
   extractCommandTargets,
   formatExecutableForShell,
+  isSupportedLoginShell,
   loginShellProbeSpec,
   nextAntigravityTerminalName,
   pathExecutableCandidates,
@@ -17,6 +18,7 @@ import {
 function makeProbes(overrides: Partial<AntigravityProbes> = {}): AntigravityProbes {
   return {
     home: "/Users/me",
+    platform: "darwin",
     findInPath: async () => undefined,
     findInFallbackPaths: async () => undefined,
     isExecutableFile: async () => false,
@@ -93,31 +95,67 @@ test("formatExecutableForShell quotes only paths with spaces or metacharacters",
   );
 });
 
-test("extractCommandTargets handles default, flags, env prefixes, paths, quotes, and chaining", () => {
-  assert.deepEqual(extractCommandTargets("agy", "/Users/me"), [{ kind: "bare", name: "agy" }]);
-  assert.deepEqual(extractCommandTargets("agy --model pro --effort high", "/Users/me"), [
+test("extractCommandTargets handles default, flags, env/keyword prefixes, quotes, paths, and chaining", () => {
+  assert.deepEqual(extractCommandTargets("agy", "/Users/me", "darwin"), [
     { kind: "bare", name: "agy" },
   ]);
-  assert.deepEqual(extractCommandTargets("FOO=1 BAR='a b' agy --continue", "/Users/me"), [
+  assert.deepEqual(extractCommandTargets("agy --model pro --effort high", "/Users/me", "darwin"), [
     { kind: "bare", name: "agy" },
   ]);
-  assert.deepEqual(extractCommandTargets("env -u FOO BAR=1 agy", "/Users/me"), [
+  assert.deepEqual(extractCommandTargets("FOO=1 BAR='a b' agy --continue", "/Users/me", "darwin"), [
     { kind: "bare", name: "agy" },
   ]);
-  assert.deepEqual(extractCommandTargets("~/bin/agy --mode plan", "/Users/me"), [
+  assert.deepEqual(extractCommandTargets("env -u FOO BAR=1 agy", "/Users/me", "darwin"), [
+    { kind: "bare", name: "agy" },
+  ]);
+  assert.deepEqual(
+    extractCommandTargets("command -p agy && time -p agy || exec -a alias agy; nohup agy | tee log", "/Users/me", "darwin"),
+    [
+      { kind: "bare", name: "agy" },
+      { kind: "bare", name: "tee" },
+    ],
+  );
+  assert.deepEqual(extractCommandTargets("~/bin/agy --mode plan", "/Users/me", "darwin"), [
     { kind: "path", path: "/Users/me/bin/agy", display: "~/bin/agy" },
   ]);
-  assert.deepEqual(extractCommandTargets("'/opt/My Tools/agy' --continue", "/Users/me"), [
+  // Quoted tilde is kept literal instead of being expanded.
+  assert.deepEqual(extractCommandTargets("'~/bin/agy' --mode plan", "/Users/me", "darwin"), [
+    { kind: "path", path: "~/bin/agy", display: "~/bin/agy" },
+  ]);
+  assert.deepEqual(extractCommandTargets("'/opt/My Tools/agy' --continue", "/Users/me", "darwin"), [
     { kind: "path", path: "/opt/My Tools/agy", display: "/opt/My Tools/agy" },
   ]);
-  assert.deepEqual(extractCommandTargets("proxy && agy --model pro", "/Users/me"), [
+  assert.deepEqual(extractCommandTargets('"/opt/My Tools/agy" --continue', "/Users/me", "darwin"), [
+    { kind: "path", path: "/opt/My Tools/agy", display: "/opt/My Tools/agy" },
+  ]);
+  assert.deepEqual(extractCommandTargets("proxy && agy --model pro", "/Users/me", "darwin"), [
     { kind: "bare", name: "proxy" },
     { kind: "bare", name: "agy" },
   ]);
+  // Repeated targets are deduplicated.
+  assert.deepEqual(extractCommandTargets("agy && agy --continue", "/Users/me", "darwin"), [
+    { kind: "bare", name: "agy" },
+  ]);
+  // Windows backslash paths are preserved unquoted and double-quoted.
+  assert.deepEqual(extractCommandTargets("C:\\tools\\agy.exe --continue", "C:\\Users\\me", "win32"), [
+    { kind: "path", path: "C:\\tools\\agy.exe", display: "C:\\tools\\agy.exe" },
+  ]);
+  assert.deepEqual(
+    extractCommandTargets('"C:\\Program Files\\agy.exe" --continue', "C:\\Users\\me", "win32"),
+    [{ kind: "path", path: "C:\\Program Files\\agy.exe", display: "C:\\Program Files\\agy.exe" }],
+  );
 });
 
-test("loginShellProbeSpec picks shell flags by shell type and returns undefined on Windows", () => {
+test("isSupportedLoginShell identifies supported shells by basename", () => {
+  assert.equal(isSupportedLoginShell("/bin/zsh"), true);
+  assert.equal(isSupportedLoginShell("/opt/homebrew/bin/fish"), true);
+  assert.equal(isSupportedLoginShell("/usr/local/bin/nu"), false);
+  assert.equal(isSupportedLoginShell(undefined), false);
+});
+
+test("loginShellProbeSpec picks shell flags by shell type and quotes metacharacters safely", () => {
   assert.equal(loginShellProbeSpec("win32", undefined, undefined, "agy"), undefined);
+  assert.equal(loginShellProbeSpec("darwin", "/bin/zsh", "/bin/zsh", ""), undefined);
   assert.deepEqual(loginShellProbeSpec("darwin", "/bin/zsh", "/bin/zsh", "agy"), {
     shellPath: "/bin/zsh",
     args: ["-lic", "command -v -- 'agy' >/dev/null"],
@@ -132,7 +170,7 @@ test("loginShellProbeSpec picks shell flags by shell type and returns undefined 
   });
   assert.deepEqual(loginShellProbeSpec("darwin", "/opt/homebrew/bin/fish", "/bin/zsh", "agy"), {
     shellPath: "/opt/homebrew/bin/fish",
-    args: ["-lc", "command -v -- 'agy' >/dev/null"],
+    args: ["-lic", "type -q -- 'agy'"],
   });
   // Unrecognised SHELL falls back to zshPath, then /bin/sh.
   assert.deepEqual(loginShellProbeSpec("darwin", "/usr/local/bin/nu", "/bin/zsh", "agy"), {
@@ -143,6 +181,21 @@ test("loginShellProbeSpec picks shell flags by shell type and returns undefined 
     shellPath: "/bin/sh",
     args: ["-lc", "command -v -- 'agy' >/dev/null"],
   });
+  // Metacharacters and injection payloads stay single-quoted after `--`.
+  assert.deepEqual(
+    loginShellProbeSpec("darwin", "/bin/zsh", "/bin/zsh", "-v; $(id) `rm` 'x'"),
+    {
+      shellPath: "/bin/zsh",
+      args: ["-lic", "command -v -- '-v; $(id) `rm` '\\''x'\\''' >/dev/null"],
+    },
+  );
+  assert.deepEqual(
+    loginShellProbeSpec("darwin", "/opt/homebrew/bin/fish", "/bin/zsh", "a\\b'c;$(id)"),
+    {
+      shellPath: "/opt/homebrew/bin/fish",
+      args: ["-lic", "type -q -- 'a\\\\b\\'c;$(id)'"],
+    },
+  );
 });
 
 test("checkAntigravityLaunch returns ready immediately when agy is on PATH", async () => {
@@ -217,6 +270,38 @@ test("checkAntigravityLaunch falls back to discovered absolute path when login s
   });
 });
 
+test("checkAntigravityLaunch rewrites bare `agy` in custom commands when only found in fallback dir", async () => {
+  const customFlags = await checkAntigravityLaunch(
+    "agy --model pro",
+    makeProbes({
+      findInFallbackPaths: async () => "/Users/me/.local/bin/agy",
+      canRunInLoginShell: async () => false,
+    }),
+  );
+  assert.deepEqual(customFlags, { kind: "ready", command: "/Users/me/.local/bin/agy --model pro" });
+
+  const chainedWithoutShellAgy = await checkAntigravityLaunch(
+    "proxy && agy --model pro && agy --continue",
+    makeProbes({
+      findInFallbackPaths: async () => "/Users/me/.local/bin/agy",
+      canRunInLoginShell: async (name) => name === "proxy",
+    }),
+  );
+  assert.deepEqual(chainedWithoutShellAgy, {
+    kind: "ready",
+    command: "proxy && /Users/me/.local/bin/agy --model pro && /Users/me/.local/bin/agy --continue",
+  });
+
+  const chainedWithShellAgy = await checkAntigravityLaunch(
+    "proxy && agy --model pro",
+    makeProbes({
+      findInFallbackPaths: async () => "/Users/me/.local/bin/agy",
+      canRunInLoginShell: async (name) => name === "proxy" || name === "agy",
+    }),
+  );
+  assert.deepEqual(chainedWithShellAgy, { kind: "ready", command: "proxy && agy --model pro" });
+});
+
 test("checkAntigravityLaunch detects agy installed only via login shell PATH", async () => {
   const result = await checkAntigravityLaunch(
     undefined,
@@ -227,9 +312,33 @@ test("checkAntigravityLaunch detects agy installed only via login shell PATH", a
   assert.deepEqual(result, { kind: "ready", command: "agy" });
 });
 
-test("checkAntigravityLaunch reports missing when agy is unavailable everywhere", async () => {
-  const result = await checkAntigravityLaunch(undefined, makeProbes());
-  assert.deepEqual(result, { kind: "missing", missing: "agy" });
+test("checkAntigravityLaunch reports missing when agy is unavailable or command has no executable", async () => {
+  assert.deepEqual(await checkAntigravityLaunch(undefined, makeProbes()), {
+    kind: "missing",
+    missing: "agy",
+  });
+  assert.deepEqual(await checkAntigravityLaunch("FOO=1", makeProbes()), {
+    kind: "missing",
+    missing: "FOO=1",
+  });
+  assert.deepEqual(await checkAntigravityLaunch("''", makeProbes()), {
+    kind: "missing",
+    missing: "''",
+  });
+});
+
+test("checkAntigravityLaunch propagates login-shell errors when no on-disk binary was found", async () => {
+  await assert.rejects(
+    checkAntigravityLaunch(
+      undefined,
+      makeProbes({
+        canRunInLoginShell: async () => {
+          throw new Error("login shell startup exceeded 5 seconds");
+        },
+      }),
+    ),
+    /login shell startup exceeded 5 seconds/,
+  );
 });
 
 test("checkAntigravityLaunch validates custom paths and chained commands", async () => {
@@ -255,15 +364,6 @@ test("checkAntigravityLaunch validates custom paths and chained commands", async
     }),
   );
   assert.deepEqual(relativePath, { kind: "ready", command: "./tools/agy" });
-
-  const chainedReady = await checkAntigravityLaunch(
-    "proxy && agy --model pro",
-    makeProbes({
-      findInFallbackPaths: async () => "/Users/me/.local/bin/agy",
-      canRunInLoginShell: async (name) => name === "proxy",
-    }),
-  );
-  assert.deepEqual(chainedReady, { kind: "ready", command: "proxy && agy --model pro" });
 
   const chainedMissingPrefix = await checkAntigravityLaunch(
     "proxy && agy",

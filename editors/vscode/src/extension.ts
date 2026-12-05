@@ -57,6 +57,7 @@ import {
   AntigravityProbes,
   antigravityFallbackPaths,
   checkAntigravityLaunch,
+  isSupportedLoginShell,
   loginShellProbeSpec,
   nextAntigravityTerminalName,
   pathExecutableCandidates,
@@ -1290,8 +1291,11 @@ async function findZshExecutable(): Promise<string | undefined> {
  */
 async function canRunInLoginShell(commandName: string): Promise<boolean> {
   const envShell = process.env.SHELL?.trim();
-  const usableEnvShell = envShell && (await isExecutableFile(envShell)) ? envShell : undefined;
-  const zshPath = await findZshExecutable();
+  const usableEnvShell =
+    envShell && path.isAbsolute(envShell) && (await isExecutableFile(envShell))
+      ? envShell
+      : undefined;
+  const zshPath = isSupportedLoginShell(usableEnvShell) ? undefined : await findZshExecutable();
   const spec = loginShellProbeSpec(process.platform, usableEnvShell, zshPath, commandName);
   if (!spec) {
     return false;
@@ -2240,6 +2244,8 @@ function rememberWorktreePaths(repos: TreeRepoPayload[]): void {
 
 export async function deactivate(): Promise<void> {
   extensionActive = false;
+  antigravityCheckGeneration += 1;
+  zshCheckGeneration += 1;
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = undefined;
