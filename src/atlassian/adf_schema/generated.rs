@@ -19,11 +19,11 @@
 pub const UPSTREAM_PACKAGE: &str = "@atlaskit/adf-schema";
 
 /// Upstream npm package version this snapshot was generated from.
-pub const UPSTREAM_VERSION: &str = "57.7.63";
+pub const UPSTREAM_VERSION: &str = "57.7.79";
 
 /// SHA-256 of the upstream tarball that produced this snapshot.
 pub const UPSTREAM_TARBALL_SHA256: &str =
-    "3a4e573ebfaab19d1aabb77c71903be089bed4a99c0f2d2be85989824a60a177";
+    "af85eb0e1a358b33182cb2dade287d85b1168c4ed8e82e1c8d238f35f2dc9c80";
 
 /// SHA-256 of the vendored `assets/adf-schema/full.json` bytes.
 pub const UPSTREAM_FULL_JSON_SHA256: &str =
