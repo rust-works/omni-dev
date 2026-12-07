@@ -1185,7 +1185,16 @@ Cloud credentials use `ATLASSIAN_INSTANCE_URL`, `ATLASSIAN_EMAIL`, and
 `ATLASSIAN_INSTANCE_URL` and `ATLASSIAN_PAT` (Bearer), without email.
 Configure one token mode only. Both token keys accept `_FILE` and `_COMMAND`.
 Process sources override the selected settings profile; a selected profile does
-not inherit the base `env`. See [Atlassian PAT setup and compatibility](user-guide.md#serverdata-center-personal-access-tokens)
+not inherit the base `env`.
+
+Instance URLs from `atlassian auth login`, `ATLASSIAN_INSTANCE_URL`,
+`--instance`, and `OMNI_DEV_ATLASSIAN_INSTANCE` are validated before any
+credentials are sent: plain `http://` is refused (never allowed for Atlassian
+Cloud; Server/Data Center on a trusted private network requires
+`OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1`, while loopback addresses need no
+opt-in), as are missing schemes, embedded userinfo, query strings, fragments,
+and browser paths on Cloud hosts. See [Atlassian PAT setup and compatibility](user-guide.md#serverdata-center-personal-access-tokens)
+and [Instance URL validation](user-guide.md#instance-url-validation)
 for login, verification, mode switching, context-path examples and limitations.
 
 ## Daemon and MCP tracing settings

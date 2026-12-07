@@ -2302,3 +2302,63 @@ fn binary_route_draft_errors_precede_external_work() {
         );
     }
 }
+
+/// An unusable instance URL is refused, naming the fix, before any request is
+/// sent: no scheme, a browser address on a Cloud site, and `http://` (#2279).
+#[test]
+fn binary_refuses_an_invalid_instance_url_before_any_request() {
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("log.jsonl");
+    for (instance, opt_in, expected) in [
+        (
+            "example.atlassian.net",
+            None,
+            "use `https://example.atlassian.net`",
+        ),
+        (
+            "https://example.atlassian.net/jira/software/projects/PROJ",
+            None,
+            "has a path (`/jira/software/projects/PROJ`)",
+        ),
+        (
+            "http://jira.invalid",
+            None,
+            "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1",
+        ),
+        ("http://example.atlassian.net", Some("1"), "unencrypted"),
+        ("http://example.jira.com", Some("1"), "unencrypted"),
+    ] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"));
+        command
+            .args([
+                "atlassian",
+                "jira",
+                "--instance",
+                instance,
+                "read",
+                "PROJ-1",
+            ])
+            .env("OMNI_DEV_LOG_FILE", &log)
+            .env("HOME", dir.path())
+            .env("ATLASSIAN_EMAIL", "user@test.com")
+            .env("ATLASSIAN_API_TOKEN", "token")
+            .env_remove("ATLASSIAN_INSTANCE_URL")
+            .env_remove("ATLASSIAN_PAT")
+            .env_remove("OMNI_DEV_ATLASSIAN_INSTANCE")
+            .env_remove("OMNI_DEV_PROFILE")
+            .env_remove("OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP");
+        if let Some(value) = opt_in {
+            command.env("OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP", value);
+        }
+        let output = command.output().expect("failed to run binary");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{instance}");
+        assert!(stderr.contains(expected), "{instance}: {stderr}");
+    }
+    let http_records = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(r#""kind":"http""#))
+        .count();
+    assert_eq!(http_records, 0, "no request may be sent");
+}

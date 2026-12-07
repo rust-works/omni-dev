@@ -6549,7 +6549,17 @@ impl AtlassianClient {
     }
 
     /// Creates a client using Basic or Bearer credentials.
+    ///
+    /// Rejects malformed URLs, embedded userinfo, query strings/fragments,
+    /// paths on Atlassian Cloud hosts, and plain `http://` targeting Atlassian
+    /// Cloud unconditionally via [`crate::atlassian::instance_url::validate_instance_url`].
+    /// For non-Cloud plain `http://` Server/Data Center URLs, credential
+    /// loading/saving ([`crate::atlassian::auth::load_credentials`],
+    /// [`crate::atlassian::auth::save_credentials`]) additionally enforces the
+    /// `OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP` opt-in.
     pub fn with_auth(instance_url: &str, auth: &AtlassianAuth) -> Result<Self> {
+        let instance_url =
+            crate::atlassian::instance_url::validate_instance_url(instance_url, true)?;
         auth.validate()?;
         let client = Client::builder()
             .connect_timeout(connect_timeout())
@@ -6569,7 +6579,7 @@ impl AtlassianClient {
         auth_header.set_sensitive(true);
         Ok(Self {
             client,
-            instance_url: instance_url.trim_end_matches('/').to_string(),
+            instance_url,
             auth_header,
             auth_mode: auth.mode(),
         })
@@ -9488,6 +9498,37 @@ mod pat_tests {
         .err()
         .unwrap();
         assert!(!format!("{err:#}").contains("private-pat"));
+    }
+
+    #[test]
+    fn with_auth_refuses_invalid_or_insecure_cloud_instance_urls() {
+        let auth = AtlassianAuth::Bearer {
+            token: "private-pat".into(),
+        };
+        for (url, expected) in [
+            ("example.atlassian.net", "does not start with https://"),
+            ("http://example.atlassian.net", "unencrypted"),
+            ("http://example.jira.com", "unencrypted"),
+            (
+                "https://example.atlassian.net/jira/browse/PROJ-1",
+                "Atlassian Cloud sites have none",
+            ),
+            (
+                "https://me:secret@jira.example.com",
+                "user name or password",
+            ),
+            (
+                "https://jira.example.com?token=secret",
+                "query string or fragment",
+            ),
+        ] {
+            let err = AtlassianClient::with_auth(url, &auth)
+                .err()
+                .unwrap_or_else(|| panic!("expected error for {url}"))
+                .to_string();
+            assert!(err.contains(expected), "{url}: {err}");
+            assert!(!err.contains("secret"), "{url}: {err}");
+        }
     }
 
     #[tokio::test]
