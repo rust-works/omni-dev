@@ -68,7 +68,7 @@ pub(crate) fn local_schema_map() -> BTreeMap<&'static str, BTreeSet<&'static str
 ///
 /// Format: `<npm-package-version>-<transcription-date>`. Bumped manually when
 /// the lookup table is refreshed against a new upstream release.
-pub const SCHEMA_VERSION: &str = "57.7.63-2026-11-27";
+pub const SCHEMA_VERSION: &str = "57.7.79-2026-12-07";
 
 /// SHA-256 of the upstream `@atlaskit/adf-schema` tarball used as the source
 /// for the current transcription.
@@ -79,11 +79,11 @@ pub const SCHEMA_VERSION: &str = "57.7.63-2026-11-27";
 ///
 /// To verify locally:
 /// ```text
-/// curl -sL https://registry.npmjs.org/@atlaskit/adf-schema/-/adf-schema-57.7.63.tgz \
+/// curl -sL https://registry.npmjs.org/@atlaskit/adf-schema/-/adf-schema-57.7.79.tgz \
 ///   | shasum -a 256
 /// ```
 pub const UPSTREAM_TARBALL_SHA256: &str =
-    "3a4e573ebfaab19d1aabb77c71903be089bed4a99c0f2d2be85989824a60a177";
+    "af85eb0e1a358b33182cb2dade287d85b1168c4ed8e82e1c8d238f35f2dc9c80";
 
 // -----------------------------------------------------------------------------
 // Quantifier and content-term types
