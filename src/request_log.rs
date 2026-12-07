@@ -697,9 +697,7 @@ pub fn record(entry: &LogRecord) {
         && non_empty_var(&SystemEnv, "OMNI_DEV_LOG_FILE").is_some()
         && !disabled()
     {
-        if let Err(e) = try_record(entry) {
-            tracing::debug!("request_log: failed to append record: {e}");
-        }
+        let _ = try_record(entry);
     }
 }
 
@@ -1739,7 +1737,7 @@ fn redact_encoded(text: &str, depth: usize) -> String {
             let inner = if decoded.contains(['?', '#']) || !decoded.contains('=') {
                 redact_value(&decoded, depth + 1)
             } else {
-                redact_pairs(&redact_userinfo(&decoded), depth + 1)
+                redact_pairs(&redact_userinfo(&decoded, false), depth + 1)
             };
             if inner != decoded {
                 return url::form_urlencoded::byte_serialize(inner.as_bytes()).collect();
@@ -1761,52 +1759,75 @@ fn percent_decode_form(value: &str) -> String {
 /// Replaces the password of every `scheme://user:password@host` the text holds
 /// with `REDACTED`, keeping the user name and host (#2280). Every `://` is
 /// checked, so a URL nested in a query value or glued to prose is covered too.
-/// See [`password_span`] for where a password lies.
-fn redact_userinfo(text: &str) -> String {
+///
+/// When `stop_at_whitespace` is true (top-level URLs and free text), scanning
+/// stays within each whitespace-separated word so a later `a:b@c` word cannot
+/// be paired with an earlier URL. Inside a decoded parameter value
+/// (`stop_at_whitespace == false`), spaces came from `+` or `%20` within that
+/// value and may sit inside the username or password itself.
+fn redact_userinfo(text: &str, stop_at_whitespace: bool) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let (head, after) = rest.split_at(at + "://".len());
-        out.push_str(head);
-        rest = match password_span(after) {
-            Some((colon, at)) => {
-                out.push_str(&after[..colon]);
-                out.push_str(":REDACTED");
-                &after[at..]
-            }
-            // Rescan from the authority, which may itself start a URL.
-            None => after,
-        };
+    if stop_at_whitespace {
+        for piece in text.split_inclusive(char::is_whitespace) {
+            let word = piece.trim_end_matches(char::is_whitespace);
+            redact_userinfo_in_span(word, &mut out);
+            out.push_str(&piece[word.len()..]);
+        }
+    } else {
+        redact_userinfo_in_span(text, &mut out);
     }
-    out.push_str(rest);
     out
 }
 
-/// Where a userinfo password lies in `after`, the text following a `://`: the
-/// index of the `:` before it and of the `@` after it. `None` when there is no
-/// non-empty password.
+/// Linear-time body of [`redact_userinfo`] over a single span (one word when
+/// whitespace terminates URLs, or the full decoded parameter value otherwise).
 ///
-/// The authority runs to the next `/`, `?`, `#` or whitespace. When it holds
-/// an `@`, the userinfo is everything before its last `@` (so a password may
-/// hold a raw `@`), and the password follows the userinfo's first `:`. When
-/// it holds none, a password with a raw `/`, `?` or `#` in it
-/// (`user:pa#ss@host`) still ends at the next `@` in the same word, unless the
-/// `:` starts a port (only digits follow it) or the host is an IPv6 literal.
-fn password_span(after: &str) -> Option<(usize, usize)> {
-    let word = &after[..after.find(char::is_whitespace).unwrap_or(after.len())];
-    let end = word.find(['/', '?', '#']).unwrap_or(word.len());
-    let authority = &word[..end];
-    let (colon, at) = if let Some(at) = authority.rfind('@') {
-        (authority[..at].find(':')?, at)
-    } else {
-        let colon = authority.find(':')?;
+/// The authority runs to the next `/`, `?` or `#`. When it holds an `@`, the
+/// userinfo is everything before its last `@` (so a password may hold a raw
+/// `@`), and the password follows the userinfo's first `:`. When it holds
+/// none, a password with a raw `/`, `?` or `#` (`user:pa#ss@host`) still ends
+/// at the next `@` in the span, unless the `:` starts a port (only digits
+/// follow it) or the host is an IPv6 literal.
+fn redact_userinfo_in_span(span: &str, out: &mut String) {
+    let mut rest = span;
+    while let Some(scheme) = rest.find("://") {
+        let (head, after) = rest.split_at(scheme + "://".len());
+        out.push_str(head);
+        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+        let authority = &after[..end];
+        if let Some(at) = authority.rfind('@') {
+            if let Some(colon) = authority[..at].find(':').filter(|&c| c + 1 < at) {
+                out.push_str(&after[..colon]);
+                out.push_str(":REDACTED");
+                rest = &after[at..];
+                continue;
+            }
+            // Rescan from the authority, which may itself start a URL.
+            rest = after;
+            continue;
+        }
+        let Some(colon) = authority.find(':') else {
+            rest = after;
+            continue;
+        };
         if authority.starts_with('[') || authority[colon + 1..].bytes().all(|b| b.is_ascii_digit())
         {
-            return None;
+            rest = after;
+            continue;
         }
-        (colon, end + word[end..].find('@')?)
-    };
-    (colon + 1 < at).then_some((colon, at))
+        // A password with a raw `/`, `?` or `#` ends at the next `@` in the
+        // span. If none remains, no later `://` can hold userinfo either, so
+        // finish immediately to keep total work linear in `span.len()`.
+        let Some(rel_at) = after[end..].find('@') else {
+            out.push_str(after);
+            return;
+        };
+        let at = end + rel_at;
+        out.push_str(&after[..colon]);
+        out.push_str(":REDACTED");
+        rest = &after[at..];
+    }
+    out.push_str(rest);
 }
 
 /// Redacts secret-bearing query and fragment parameter values in a URL,
@@ -1823,7 +1844,7 @@ fn redact_url(url: &str) -> String {
 
 /// [`redact_url`] at nesting `depth` (see [`MAX_REDACT_DEPTH`]).
 fn redact_url_at(url: &str, depth: usize) -> String {
-    let url = redact_userinfo(url);
+    let url = redact_userinfo(url, depth == 0);
     let (rest, fragment) = url
         .split_once('#')
         .map_or((url.as_str(), None), |(rest, fragment)| {
@@ -2905,12 +2926,38 @@ mod tests {
     }
 
     #[test]
+    fn a_userinfo_password_with_encoded_whitespace_in_a_nested_url_is_redacted() {
+        // `+` and `%20` decode to spaces under form rules; userinfo redaction
+        // inside a decoded parameter value must not truncate at that space.
+        assert_eq!(
+            redact_url("/p?next=https%3A%2F%2Fuser%3Apw+123%40example.com%2Fcb"),
+            "/p?next=https%3A%2F%2Fuser%3AREDACTED%40example.com%2Fcb"
+        );
+        assert_eq!(
+            redact_url("/p?next=https%3A%2F%2Fuser%3Apw%20123%40example.com%2Fcb"),
+            "/p?next=https%3A%2F%2Fuser%3AREDACTED%40example.com%2Fcb"
+        );
+        assert_eq!(
+            redact_url("/p?next=https%3A%2F%2Falice+smith%3As3cret%40example.com%2Fcb"),
+            "/p?next=https%3A%2F%2Falice+smith%3AREDACTED%40example.com%2Fcb"
+        );
+        assert_eq!(
+            redact_url("/p?state=u%3Dhttps%3A%2F%2Fuser%3Apw+123%40example.com%2Fcb"),
+            "/p?state=u%3Dhttps%3A%2F%2Fuser%3AREDACTED%40example.com%2Fcb"
+        );
+        // Normal decoded prose naming a host:port URL and an email stays intact.
+        let benign = "/p?msg=see+https%3A%2F%2Fhost%3A8080%2Fa+and+me%40example.com";
+        assert_eq!(redact_url(benign), benign);
+    }
+
+    #[test]
     fn urls_without_a_userinfo_password_are_unchanged() {
         for url in [
             "https://user@h/x",
             "https://h:8080/x",
             "https://[::1]:8080/x",
             "https://u:@h/x",
+            "https://user:notaport/no-at",
             "https://h/x@y:z",
             "https://h?x=u:p@h",
             "https://h:8080/p?email=a@b",
@@ -2924,6 +2971,16 @@ mod tests {
         ] {
             assert_eq!(redact_url(url), url);
         }
+    }
+
+    #[test]
+    fn repeated_schemes_in_userinfo_scan_stay_linear() {
+        // Pathological single-word inputs with many `://` and no `@` (or one at
+        // the end) must finish in linear time without quadratic rescanning.
+        let no_at = "a:x://".repeat(20_000);
+        assert_eq!(redact_url(&no_at), no_at);
+        let trailing_at = format!("{}@h", "a:x://".repeat(20_000));
+        assert_eq!(redact_url(&trailing_at), "a:x://a:REDACTED@h");
     }
 
     /// `url` percent-encoded `times` times over.
