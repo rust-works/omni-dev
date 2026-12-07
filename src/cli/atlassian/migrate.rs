@@ -62,11 +62,13 @@ pub enum MigrateSubcommands {
 
 impl MigrateCommand {
     /// Executes the migrate command.
+    // patchcov: coverage ignore reason="process-bound: reads and writes the real user's settings files and stdin; SecretsCommand::run is the tested seam"
     pub fn execute(self) -> Result<()> {
         match self.command {
             MigrateSubcommands::Secrets(cmd) => cmd.execute(),
         }
     }
+    // patchcov: coverage end
 }
 
 /// Arguments of `atlassian migrate secrets`.
@@ -89,6 +91,7 @@ struct Paths {
 
 impl SecretsCommand {
     /// Migrates from the user's omni-dev settings to their jiraiya settings.
+    // patchcov: coverage ignore reason="process-bound: binds the real home directory, environment, stdin and stdout; run() takes all of them injected and is what the tests drive"
     pub fn execute(self) -> Result<()> {
         let home = dirs::home_dir().context("Failed to determine home directory")?;
         let paths = Paths {
@@ -103,6 +106,7 @@ impl SecretsCommand {
             &mut io::stdout(),
         )
     }
+    // patchcov: coverage end
 
     /// [`execute`](Self::execute) over injected files, environment, profile
     /// and streams.
@@ -622,7 +626,7 @@ mod tests {
     use crate::test_support::env::MapEnv;
     use serde_json::{json, Value};
     use std::fs;
-    use std::io::{Cursor, Read};
+    use std::io::{BufReader, Cursor, Read};
 
     /// A home directory holding both settings files.
     struct Home {
@@ -1145,6 +1149,140 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_differing_export_is_noted_without_its_value() {
+        let home = Home::with_source(&two_maps());
+        let env = MapEnv::new().with("ATLASSIAN_API_TOKEN", "other-sekret");
+        let (out, result) = run_with(&DRY_RUN, &home, &env, None, "");
+        result.unwrap();
+        assert!(
+            out.contains("Note (base): the exported ATLASSIAN_API_TOKEN differs"),
+            "{out}"
+        );
+        assert!(!out.contains("sekret"), "{out}");
+    }
+
+    #[test]
+    fn a_password_in_the_url_being_replaced_is_not_shown() {
+        let home = Home::with_source(&two_maps());
+        let mut target = migrated_two_maps();
+        target["env"]["ATLASSIAN_INSTANCE_URL"] = json!("https://me:hunter2@old.example.com");
+        write(&home.paths.target, &target);
+        let (out, result) = run(&ASK, &home, "y\n");
+        result.unwrap();
+        assert!(
+            out.contains("(not shown) -> https://base.atlassian.net"),
+            "{out}"
+        );
+        assert!(!out.contains("hunter2"), "{out}");
+    }
+
+    #[test]
+    fn a_forced_run_beaten_to_it_leaves_the_target_alone() {
+        let home = Home::with_source(&two_maps());
+        let settings = Settings::load_from_path(&home.paths.source).unwrap();
+        let sources = collect(&settings, &MapEnv::new(), None);
+        // Planned against no target; another run finishes before the lock.
+        let before = read_target(&home.paths.target).unwrap();
+        let plans = plan_all(&sources, &before, true);
+        let mut outcome = Outcome {
+            accepted: all_changes(&plans),
+            plans,
+            before,
+        };
+        write(&home.paths.target, &migrated_two_maps());
+        let written = fs::read_to_string(&home.paths.target).unwrap();
+        outcome.write(&home.paths, &sources, false).unwrap();
+        assert!(!outcome.has_changes());
+        assert_eq!(fs::read_to_string(&home.paths.target).unwrap(), written);
+    }
+
+    /// Output that breaks at its `fail_at`th write, like a closed pipe.
+    struct Breaking {
+        writes: usize,
+        fail_at: usize,
+        broke: bool,
+    }
+
+    impl Write for Breaking {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.writes == self.fail_at {
+                self.broke = true;
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            self.writes += 1;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs `command` once for each place its output can break, expecting
+    /// every one of those runs to report it. `source` builds the omni-dev
+    /// settings for the home they are written to.
+    fn break_output_everywhere(
+        command: &SecretsCommand,
+        source: impl Fn(&Home) -> Value,
+        target: &Value,
+        profile: Option<&str>,
+        input: &str,
+    ) {
+        for fail_at in 0.. {
+            let home = Home::new();
+            write(&home.paths.source, &source(&home));
+            write(&home.paths.target, target);
+            let mut out = Breaking {
+                writes: 0,
+                fail_at,
+                broke: false,
+            };
+            let mut reader = Cursor::new(input.as_bytes().to_vec());
+            let result = command.run(&home.paths, &MapEnv::new(), profile, &mut reader, &mut out);
+            if command.dry_run {
+                assert_eq!(&home.target(), target);
+            }
+            if !out.broke {
+                // The run has fewer writes than this: every one has been tried.
+                result.unwrap();
+                break;
+            }
+            let error = format!("{:#}", result.unwrap_err());
+            assert!(error.contains("broken pipe"), "{fail_at}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_broken_output_is_always_reported() {
+        // A profile, and a URL withheld from an OAuth login.
+        let oauth = json!({"profiles": {"dc": {"env": {
+            "ATLASSIAN_INSTANCE_URL": "https://a.atlassian.net",
+            "ATLASSIAN_OAUTH_ACCESS_TOKEN": "oauth-sekret",
+            "ATLASSIAN_OAUTH_CLOUD_ID": "cloud-a",
+        }}}});
+        break_output_everywhere(&ASK, |_| two_maps(), &oauth, Some("dc"), "y\nn\ny\n");
+
+        // The URL declined, then the token declined: each pairing warning.
+        let mut other = migrated_two_maps();
+        other["env"]["ATLASSIAN_INSTANCE_URL"] = json!("https://other.atlassian.net");
+        other["env"]["ATLASSIAN_API_TOKEN"] = json!("old-sekret");
+        for input in ["n\ny\n", "y\nn\n"] {
+            break_output_everywhere(&ASK, |_| two_maps(), &other, None, input);
+        }
+
+        // An OAuth login to remove, and a token file in omni-dev's directory.
+        let source = |home: &Home| {
+            json!({"env": {
+                "ATLASSIAN_INSTANCE_URL": "https://s.atlassian.net",
+                "ATLASSIAN_EMAIL": "e@x",
+                "ATLASSIAN_API_TOKEN_FILE": home.paths.source.with_file_name("token"),
+            }})
+        };
+        let leftover = json!({"env": {"ATLASSIAN_OAUTH_ACCESS_TOKEN": "oauth-sekret"}});
+        break_output_everywhere(&DRY_RUN, source, &leftover, None, "");
+    }
+
     /// Answers `y` to everything, rewriting the target before the first
     /// answer: another process acting while the user is deciding.
     struct Meddling<'a> {
@@ -1155,29 +1293,20 @@ mod tests {
 
     impl Read for Meddling<'_> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.write
+                .take()
+                .into_iter()
+                .for_each(|value| write(self.target, &value));
             self.answers.read(buf)
         }
     }
 
-    impl BufRead for Meddling<'_> {
-        fn fill_buf(&mut self) -> io::Result<&[u8]> {
-            if let Some(value) = self.write.take() {
-                write(self.target, &value);
-            }
-            self.answers.fill_buf()
-        }
-
-        fn consume(&mut self, amount: usize) {
-            self.answers.consume(amount);
-        }
-    }
-
     fn meddle(home: &Home, meddled: Value) -> Result<()> {
-        let mut reader = Meddling {
+        let mut reader = BufReader::new(Meddling {
             target: &home.paths.target,
             write: Some(meddled),
             answers: Cursor::new(b"y\ny\ny\ny\ny\ny\n".to_vec()),
-        };
+        });
         ASK.run(
             &home.paths,
             &MapEnv::new(),
@@ -1226,7 +1355,7 @@ mod tests {
 
     #[test]
     fn the_command_parses_with_its_flags_and_the_global_profile() {
-        use crate::cli::atlassian::AtlassianSubcommands;
+        use crate::cli::atlassian::{AtlassianCommand, AtlassianSubcommands};
         use crate::cli::{Cli, Commands};
 
         let cli = Cli::try_parse_from([
@@ -1241,13 +1370,16 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(cli.profile.as_deref(), Some("work"));
-        let Commands::Atlassian(atlassian) = cli.command else {
-            panic!("expected an atlassian command");
-        };
-        let AtlassianSubcommands::Migrate(migrate) = atlassian.command else {
-            panic!("expected `atlassian migrate`");
-        };
-        let MigrateSubcommands::Secrets(secrets) = migrate.command;
-        assert!(secrets.force && secrets.dry_run);
+        assert!(matches!(
+            cli.command,
+            Commands::Atlassian(AtlassianCommand {
+                command: AtlassianSubcommands::Migrate(MigrateCommand {
+                    command: MigrateSubcommands::Secrets(SecretsCommand {
+                        force: true,
+                        dry_run: true,
+                    }),
+                }),
+            })
+        ));
     }
 }

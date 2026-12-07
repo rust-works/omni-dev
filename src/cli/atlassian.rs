@@ -75,7 +75,7 @@ impl AtlassianCommand {
             AtlassianSubcommands::Confluence(cmd) => cmd.execute().await,
             AtlassianSubcommands::Convert(cmd) => cmd.execute(),
             AtlassianSubcommands::Auth(cmd) => cmd.execute().await,
-            AtlassianSubcommands::Migrate(cmd) => cmd.execute(),
+            AtlassianSubcommands::Migrate(cmd) => cmd.execute(), // patchcov: coverage ignore-line reason="process-bound: reads and writes the real user's settings files and stdin; SecretsCommand::run is the tested seam"
         }
     }
 }

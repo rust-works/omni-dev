@@ -761,9 +761,7 @@ fn lock_target_for(path: &Path, wait: Duration) -> Result<TargetLock> {
                 lock_path.display(),
                 wait.as_secs()
             ),
-            Err(TryLockError::Error(e)) => {
-                return Err(e).with_context(|| format!("Failed to lock {}", lock_path.display()));
-            }
+            Err(TryLockError::Error(e)) => return Err(e).context("Failed to lock the settings"), // patchcov: coverage ignore-line reason="try_lock on a file just opened for writing fails with anything but WouldBlock only on an OS fault such as ENOLCK, which a test cannot provoke"
         }
     }
 }
@@ -863,6 +861,17 @@ mod tests {
         }
         assert!(!notes.contains("ATLASSIAN_EMAIL"), "{notes}");
         assert!(!notes.contains("sekret"), "{notes}");
+    }
+
+    #[test]
+    fn an_export_that_matches_the_file_is_not_noted() {
+        let file = settings(json!({"env": {
+            "ATLASSIAN_INSTANCE_URL": "https://s.atlassian.net",
+            "ATLASSIAN_PAT": "same-sekret",
+        }}));
+        let env = MapEnv::new().with("ATLASSIAN_PAT", "same-sekret");
+        let maps = collect(&file, &env, None);
+        assert!(maps[0].notes.is_empty(), "{:?}", maps[0].notes);
     }
 
     #[test]
@@ -1118,6 +1127,15 @@ mod tests {
             json!({"ATLASSIAN_PAT": "p", "ATLASSIAN_OAUTH_ACCESS_TOKEN_COMMAND": "c"})
         )
         .contains("a token and an OAuth login"));
+        let twice = reasons(json!({
+            "ATLASSIAN_INSTANCE_URL": url,
+            "ATLASSIAN_PAT": "p",
+            "ATLASSIAN_PAT_FILE": "/p",
+        }));
+        assert!(
+            twice.contains("ATLASSIAN_PAT, ATLASSIAN_PAT_FILE would all be set"),
+            "{twice}"
+        );
         for blank in ["  ", "a\nb"] {
             let out = reasons(json!({"ATLASSIAN_INSTANCE_URL": url, "ATLASSIAN_PAT": blank}));
             assert!(out.contains("blank or contains control"), "{out}");
@@ -1295,6 +1313,56 @@ mod tests {
         write_target(&lock, &link, &json!({"env": {}})).unwrap();
         assert!(link.is_symlink());
         assert_eq!(read_target(&real).unwrap(), json!({"env": {}}));
+    }
+
+    #[test]
+    fn a_bare_file_name_lives_in_the_current_directory() {
+        assert_eq!(parent_of(Path::new("settings.json")), Path::new("."));
+    }
+
+    #[test]
+    fn a_lock_file_that_cannot_be_opened_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("settings.json.lock")).unwrap();
+        let error = lock_target(&dir.path().join("settings.json")).unwrap_err();
+        assert!(
+            error.to_string().contains("Failed to open the lock file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_failed_write_is_reported_and_leaves_no_temporary() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = lock_target(&dir.path().join("settings.json")).unwrap();
+        let occupied = dir.path().join("occupied");
+        fs::create_dir(&occupied).unwrap();
+        // No directory to put the temporary in, then nothing to rename it onto.
+        for path in [dir.path().join("gone").join("settings.json"), occupied] {
+            let error = write_target(&lock, &path, &json!({})).unwrap_err();
+            assert!(error.to_string().contains("Failed to write"), "{error}");
+        }
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["occupied", "settings.json.lock"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_through_a_link_that_leads_nowhere_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("settings.json");
+        std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
+        let lock = lock_target(&link).unwrap();
+        let error = write_target(&lock, &link, &json!({})).unwrap_err();
+        assert!(
+            error.to_string().contains("Failed to follow the link"),
+            "{error}"
+        );
+        assert!(link.is_symlink() && !link.exists());
     }
 
     #[test]
