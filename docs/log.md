@@ -411,26 +411,47 @@ No secret material is ever written, under any code path:
   `credential` (case-insensitive).
 - URL query and fragment parameters whose keys look secret-bearing have their
   **values** replaced with `REDACTED` before writing: keys suffixed `token`,
-  `secret`, `password`, `passwd`, `signature`, or `api_key`/`apikey`; the exact
-  keys `sig`, `sas`, `jwt`, and `auth`; and the `X-Amz-*` / `X-Goog-*`
-  signed-URL families. Host, path, and parameter keys are preserved, so
-  `--url` substring filtering keeps working. This matters mostly for the
-  browser bridge, which logs arbitrary operator-supplied target URLs
-  (presigned URLs, `?access_token=…`).
+  `secret`, `password`, `passwd`, `signature`, or `api_key`/`apikey`/`api-key`;
+  the exact keys `sig`, `sas`, `jwt`, and `auth`; and the `X-Amz-*` /
+  `X-Goog-*` signed-URL families. Host, path, and parameter keys are preserved,
+  so `--url` substring filtering keeps working. Parameters may be separated by
+  `&` or `;`; a secret value runs to the next `&`, so a `;` inside it never
+  exposes the rest (and anything after it up to that `&` is redacted with it).
+  A URL nested in a parameter value, or given as a bare parameter, is redacted
+  the same way, whether written as is
+  (`?next=https://host/cb?access_token=…`) or percent-encoded, even more than
+  once (`?next=https%3A%2F%2Fhost%2Fcb%3Faccess_token%3D…`), and so is a
+  percent-encoded parameter list (`?state=a%3D1%26token%3D…`). A value with
+  something redacted inside its encoding is recorded re-encoded, so its
+  spelling can change. The logged URL's own path is kept as written. Nesting
+  is followed 16 levels deep (eight encoded URLs); a value deeper than that
+  which could still hold a secret is replaced with `REDACTED` whole. This
+  matters mostly for the browser bridge, which logs arbitrary
+  operator-supplied target URLs (presigned URLs, `?access_token=…`).
+- The password in a URL's userinfo is replaced with `REDACTED`, keeping the
+  user name and host: `https://user:secret@host/` is recorded as
+  `https://user:REDACTED@host/`, also when the password holds a raw `@`, `/`,
+  `?`, or `#`. This applies to every URL, including nested ones, wherever the
+  URL redaction applies.
 - Request/response bodies are **opt-in** via `OMNI_DEV_LOG_BODIES=1`.
 - The `OMNI_DEV_*` env snapshot redacts any name containing `TOKEN`, `SECRET`,
-  `KEY`, `PASSWORD`, or `PASSWD`.
+  `KEY`, `PASSWORD`, or `PASSWD`, and runs every other value through the URL
+  redaction above.
 - Argv in the invocation record is scrubbed before writing, in both
   `--flag value` and `--flag=value` forms: `--header` values naming a sensitive
   header are redacted keeping the name (`Authorization: REDACTED`), inline
   `--body` values are redacted (`@file` references are kept), and any flag
   whose name has a `token`/`secret`/`password`/`passwd`/`key` segment has its
   value redacted (flags ending in `-file`/`-path` carry paths and are exempt).
-  Every argv element is then run through the same URL query/fragment redaction
-  as `--url` above, so a secret carried in a URL argument (e.g.
-  `--url /path?access_token=…` or a presigned target) is redacted even though
-  `--url` is not a secret-bearing flag name; benign argv passes through
-  byte-identical.
+  Every argv element is then run through the URL redaction above, so a secret
+  carried in a URL argument (e.g. `--url /path?access_token=…` or a presigned
+  target) is redacted even though `--url` is not a secret-bearing flag name;
+  benign argv passes through byte-identical.
+- The `error` of every record (`http`, `invocation`, `gh`, and `worktree`) gets
+  the URL redaction above for each URL it names. A failed request's error names
+  the full request URL; it keeps the URL, with secret-looking parameter values
+  and userinfo passwords replaced. The `error` of the invocation record, which
+  holds the whole error chain, is redacted the same way.
 
 ### What redaction does not cover: prompt bodies
 

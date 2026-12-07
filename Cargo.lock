@@ -2834,6 +2834,7 @@ dependencies = [
  "mime_guess",
  "nix 0.31.3",
  "objc2-core-foundation",
+ "percent-encoding",
  "proc-macro2",
  "proptest",
  "quick-xml",
