@@ -64,6 +64,7 @@ pub fn run(
         Ok(file) => {
             let mut reader = BufReader::new(file);
             pos = emit_backlog(&mut reader, filter, format, limit, &mut out)?;
+            warn_unmatched_terms(filter, follow);
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if !follow {
@@ -79,6 +80,24 @@ pub fn run(
         }
     }
     Ok(())
+}
+
+/// Prints the filter's unmatched-term warnings to stderr, once the backlog has
+/// been scanned: a query field that is no built-in name and appears in no
+/// record's `context`, or a status word that no `drivemutation` record has,
+/// would otherwise just match nothing. Stderr only, so the output stays
+/// machine-readable and the exit code is unchanged. While following, a warning
+/// is not revised if the field or status turns up later, so it says "so far".
+fn warn_unmatched_terms(filter: &Filter, following: bool) {
+    let mut err = io::stderr().lock();
+    let warnings = filter
+        .unknown_field_warnings(following)
+        .into_iter()
+        .chain(filter.unseen_status_warnings(following));
+    for warning in warnings {
+        // Best effort: a closed stderr must not fail the search.
+        let _ = writeln!(err, "{warning}");
+    }
 }
 
 /// Reads every existing line, emitting matches. With `limit`, only the most

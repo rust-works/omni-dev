@@ -1425,6 +1425,117 @@ fn log_query_status_matches_drivemutation_context_not_http_status_code() {
 }
 
 #[test]
+fn log_query_warns_on_unknown_field_and_unseen_status_but_exits_zero() {
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("log.jsonl");
+    let http_line = r#"{"id":"0003","invocation_id":"inv-c","kind":"http","timestamp":"2026-07-01T00:00:02.000Z","service":"jira","method":"GET","status_code":503,"url":"https://acme.atlassian.net/rest/api/3/issue/X-1"}"#;
+    let lines = [
+        r#"{"id":"0001","invocation_id":"inv-a","kind":"drivemutation","timestamp":"2026-07-01T00:00:00.000Z","service":"drive","command":["drive","move"],"context":{"status":"blocked","file_id":"f1","name":"report.pdf"}}"#,
+        http_line,
+    ];
+    fs::write(&log, format!("{}\n", lines.join("\n"))).unwrap();
+
+    // Disable recording the `omni-dev log` invocations themselves so repeated
+    // queries observe only the seeded fixture lines.
+    let query_log = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(args)
+            .env("OMNI_DEV_LOG_FILE", &log)
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .output()
+            .expect("failed to run omni-dev binary")
+    };
+
+    // Unknown field warns with a suggestion; stdout stays empty and exit code 0.
+    let typo = query_log(&["log", "--query", "servce:jira"]);
+    assert!(typo.status.success());
+    assert_eq!(typo.stdout, b"");
+    let stderr = String::from_utf8_lossy(&typo.stderr);
+    assert!(stderr.contains("`servce`"), "{stderr}");
+    assert!(stderr.contains("Did you mean `service`?"), "{stderr}");
+
+    // Real context keys, built-in fields, and quoted literals stay quiet.
+    for query in ["file_id:f1", "service:jira", "\"12:34:56\""] {
+        let output = query_log(&["log", "--query", query]);
+        assert!(output.status.success(), "{query}");
+        assert_eq!(output.stderr, b"", "{query}");
+    }
+
+    // Quoted `"not"` is literal text (not an operator), while unquoted `NOT` is an operator.
+    let literal_not = query_log(&["log", "--query", "report \"not\""]);
+    assert!(literal_not.status.success());
+    assert_eq!(
+        literal_not.stdout, b"",
+        "no record contains the literal word `not`"
+    );
+    let op_not = query_log(&["log", "--query", "report NOT jira"]);
+    assert!(op_not.status.success());
+    assert_eq!(String::from_utf8_lossy(&op_not.stdout).lines().count(), 1);
+
+    // Empty quoted term is rejected.
+    let empty_quote = query_log(&["log", "--query", "\"\""]);
+    assert!(!empty_quote.status.success());
+
+    // `--status` accepts Drive-mutation statuses identically to `status:`.
+    let flag = query_log(&["log", "--status", "blocked"]);
+    let query = query_log(&["log", "--query", "status:blocked"]);
+    assert!(flag.status.success());
+    assert!(query.status.success());
+    assert_eq!(flag.stdout, query.stdout);
+    assert!(String::from_utf8_lossy(&flag.stdout).contains("drive move"));
+
+    // Unseen status word warns with suggestion for both `--status` and `status:`.
+    for args in [
+        ["log", "--status", "blokced"],
+        ["log", "--query", "status:blokced"],
+    ] {
+        let typo = query_log(&args);
+        assert!(typo.status.success(), "{args:?}");
+        assert_eq!(typo.stdout, b"", "{args:?}");
+        let stderr = String::from_utf8_lossy(&typo.stderr);
+        assert!(stderr.contains("`blokced`"), "{stderr}");
+        assert!(stderr.contains("Did you mean `blocked`?"), "{stderr}");
+    }
+
+    // Present status and numeric status stay quiet.
+    for args in [
+        ["log", "--status", "blocked"],
+        ["log", "--query", "status:blocked"],
+        ["log", "--status", "5xx"],
+    ] {
+        let output = query_log(&args);
+        assert!(output.status.success(), "{args:?}");
+        assert_eq!(output.stderr, b"", "{args:?}");
+    }
+
+    // Absent valid status warns without a suggestion.
+    let absent = query_log(&["log", "--status", "written"]);
+    assert!(absent.status.success());
+    let stderr = String::from_utf8_lossy(&absent.stderr);
+    assert!(stderr.contains("`written`"), "{stderr}");
+    assert!(!stderr.contains("Did you mean"), "{stderr}");
+
+    // Both field and status warnings print together even with `--limit`.
+    let both = query_log(&[
+        "log",
+        "--limit",
+        "1",
+        "--query",
+        "servce:drive status:blokced",
+    ]);
+    assert!(both.status.success());
+    let stderr = String::from_utf8_lossy(&both.stderr);
+    assert!(stderr.contains("Did you mean `service`?"), "{stderr}");
+    assert!(stderr.contains("Did you mean `blocked`?"), "{stderr}");
+
+    // With no `drivemutation` record in the log, an unseen status word stays quiet.
+    fs::write(&log, format!("{http_line}\n")).unwrap();
+    let quiet = query_log(&["log", "--status", "blokced"]);
+    assert!(quiet.status.success());
+    assert_eq!(quiet.stderr, b"");
+}
+
+#[test]
 fn log_filters_by_service_and_bounded_window() {
     let dir = TempDir::new().unwrap();
     let log = seeded_log(dir.path());
