@@ -195,9 +195,17 @@ async fn wait_for_retry(headers: &reqwest::header::HeaderMap, status: u16, attem
 
 /// The stderr notice [`wait_for_retry`] prints before it sleeps. `attempt`
 /// is the 0-based retry count [`retry_if`] keeps; the notice shows it 1-based.
+///
+/// The lead-in varies by status so a 529 overload response from Jev is not
+/// misreported as a 429 rate limit (#2261).
 fn retry_notice(status: u16, delay: u64, attempt: u32) -> String {
     let attempt_number = attempt + 1;
-    format!("Rate limited ({status}). Retrying in {delay}s (attempt {attempt_number})...")
+    let lead = match status {
+        429 => std::borrow::Cow::Borrowed("Rate limited (429)"),
+        529 => std::borrow::Cow::Borrowed("Server overloaded (529)"),
+        other => std::borrow::Cow::Owned(format!("Got HTTP {other}")),
+    };
+    format!("{lead}. Retrying in {delay}s (attempt {attempt_number})...")
 }
 
 /// Parses a header value as a `u64`, if present and numeric.
@@ -431,6 +439,26 @@ mod tests {
         assert_eq!(
             retry_notice(429, 4, 1),
             "Rate limited (429). Retrying in 4s (attempt 2)..."
+        );
+    }
+
+    #[test]
+    fn retry_notice_reports_529_as_server_overloaded() {
+        assert_eq!(
+            retry_notice(529, 4, 1),
+            "Server overloaded (529). Retrying in 4s (attempt 2)..."
+        );
+    }
+
+    #[test]
+    fn retry_notice_uses_neutral_wording_for_other_statuses() {
+        assert_eq!(
+            retry_notice(503, 2, 0),
+            "Got HTTP 503. Retrying in 2s (attempt 1)..."
+        );
+        assert_eq!(
+            retry_notice(403, 8, 2),
+            "Got HTTP 403. Retrying in 8s (attempt 3)..."
         );
     }
 

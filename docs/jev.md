@@ -1657,7 +1657,8 @@ omni-dev retries both automatically:
   1. The `Retry-After` response header.
   2. The `X-RateLimit-Reset` response header.
   3. An exponential fallback, `2 ^ (attempt + 1)` seconds.
-- Each retry logs to stderr: `Rate limited (529). Retrying in {N}s (attempt {K})...`
+- Each retry logs to stderr: `Rate limited (429). Retrying in {N}s (attempt {K})...`
+  for 429, or `Server overloaded (529). Retrying in {N}s (attempt {K})...` for 529.
 
 No other status is retried. A 401 or 422 fails on the first attempt.
 
