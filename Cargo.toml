@@ -48,7 +48,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_norway = "0.9"
 yaml-rust2 = "0.13"
 serde_json = "1.0"
-termcolor = "1.1"
 anyhow = "1.0"
 # Date-time arithmetic and RFC 3339 timestamps. `crate::utils::time` owns the
 # formats timestamps are written in (#2257). No time-zone database: nothing reads
