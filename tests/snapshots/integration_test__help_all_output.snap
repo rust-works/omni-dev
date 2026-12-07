@@ -540,6 +540,7 @@ Commands:
   confluence  Confluence page management, search, and more
   convert     Converts between JFM markdown and ADF JSON
   auth        Manages Atlassian Cloud credentials
+  migrate     Copies Atlassian configuration to jiraiya, which was extracted from omni-dev
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2896,6 +2897,36 @@ Options:
       --force                   Skips the confirmation prompt
       --dry-run                 Shows what would change without writing
   -h, --help                    Print help (see more with '--help')
+
+
+================================================================================
+
+omni-dev atlassian migrate - Copies Atlassian configuration to jiraiya, which was extracted from omni-dev
+
+Copies Atlassian configuration to jiraiya, which was extracted from omni-dev
+
+Usage: migrate <COMMAND>
+
+Commands:
+  secrets  Copies Atlassian connection settings to jiraiya's settings file
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+
+================================================================================
+
+omni-dev atlassian migrate secrets - Copies Atlassian connection settings to jiraiya's settings file
+
+Copies Atlassian connection settings to jiraiya's settings file
+
+Usage: secrets [OPTIONS]
+
+Options:
+      --force    Migrates every setting without asking, overwriting what is there
+      --dry-run  Shows what would change, by key name, and writes nothing
+  -h, --help     Print help (see more with '--help')
 
 
 ================================================================================

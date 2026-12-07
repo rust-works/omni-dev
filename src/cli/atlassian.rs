@@ -6,6 +6,7 @@ pub(crate) mod convert;
 pub(crate) mod format;
 pub(crate) mod helpers;
 pub mod jira;
+pub(crate) mod migrate;
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
@@ -62,6 +63,8 @@ pub enum AtlassianSubcommands {
     Convert(convert::ConvertCommand),
     /// Manages Atlassian Cloud credentials.
     Auth(auth::AuthCommand),
+    /// Copies Atlassian configuration to jiraiya, which was extracted from omni-dev.
+    Migrate(migrate::MigrateCommand),
 }
 
 impl AtlassianCommand {
@@ -72,6 +75,7 @@ impl AtlassianCommand {
             AtlassianSubcommands::Confluence(cmd) => cmd.execute().await,
             AtlassianSubcommands::Convert(cmd) => cmd.execute(),
             AtlassianSubcommands::Auth(cmd) => cmd.execute().await,
+            AtlassianSubcommands::Migrate(cmd) => cmd.execute(),
         }
     }
 }
