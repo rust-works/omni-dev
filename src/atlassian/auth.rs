@@ -8,7 +8,9 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::atlassian::error::AtlassianError;
-use crate::atlassian::instance_url::{allow_insecure_http, validate_instance_url};
+use crate::atlassian::instance_url::{
+    allow_insecure_http, sanitize_instance_url_for_display, validate_instance_url,
+};
 use crate::utils::env::{EnvSource, SystemEnv};
 use crate::utils::secret::Secret;
 use crate::utils::secret_env::{secret_var, secret_var_is_set};
@@ -150,7 +152,7 @@ pub(crate) fn load_credentials_from(
     }
     let instance_url = instance_override
         .map(str::to_owned)
-        .or(scope.instance_url)
+        .or_else(|| env.var(ATLASSIAN_INSTANCE_URL))
         .filter(|v| !v.trim().is_empty())
         .ok_or(AtlassianError::CredentialsNotFound)?;
     // Before the secrets are resolved, so a refused URL runs no helper.
@@ -257,21 +259,19 @@ fn apply_effective_instance(
 ) {
     if let Some(url) = instance_override {
         let (url, error) = checked_instance_url(url, allow_insecure_http);
-        scope.instance_url = Some(url);
+        scope.instance_url = url;
         scope.instance_url_error = error;
         scope.configuration_state = configuration_state(scope);
     }
 }
 
 /// `url` as requests would use it, or, when [`validate_instance_url`]
-/// refuses it, as given (trimmed) with the reason.
-fn checked_instance_url(url: &str, allow_insecure_http: bool) -> (String, Option<String>) {
+/// refuses it, a display-safe form (userinfo omitted, query/fragment stripped)
+/// with the reason.
+fn checked_instance_url(url: &str, allow_insecure_http: bool) -> (Option<String>, Option<String>) {
     match validate_instance_url(url, allow_insecure_http) {
-        Ok(url) => (url, None),
-        Err(e) => (
-            url.trim().trim_end_matches('/').to_string(),
-            Some(e.to_string()),
-        ),
+        Ok(url) => (Some(url), None),
+        Err(e) => (sanitize_instance_url_for_display(url), Some(e.to_string())),
     }
 }
 
@@ -282,13 +282,15 @@ fn configuration_state(scope: &AtlassianScopeStatus) -> ConfigurationState {
         has_token,
         has_pat,
         instance_url,
+        instance_url_error,
         ..
     } = scope;
+    let has_instance = instance_url.is_some() || instance_url_error.is_some();
     if *has_token && *has_pat {
         ConfigurationState::Conflict
-    } else if (*has_pat || (*has_token && *has_email)) && instance_url.is_some() {
+    } else if (*has_pat || (*has_token && *has_email)) && has_instance {
         ConfigurationState::Configured
-    } else if !*has_email && !*has_token && !*has_pat && instance_url.is_none() {
+    } else if !*has_email && !*has_token && !*has_pat && !has_instance {
         ConfigurationState::Missing
     } else {
         ConfigurationState::Incomplete
@@ -319,9 +321,9 @@ fn scope_status_with(env: &impl EnvSource, allow_insecure_http: bool) -> Atlassi
     let (instance_url, instance_url_error) = env
         .var(ATLASSIAN_INSTANCE_URL)
         .filter(|v| !v.trim().is_empty())
-        .map(|v| checked_instance_url(&v, allow_insecure_http))
-        .unzip();
-    let instance_url_error = instance_url_error.flatten();
+        .map_or((None, None), |v| {
+            checked_instance_url(&v, allow_insecure_http)
+        });
     let has_email = env
         .var(ATLASSIAN_EMAIL)
         .is_some_and(|v| !v.trim().is_empty());
@@ -1182,6 +1184,16 @@ mod tests {
         assert!(msg.contains("unencrypted"), "{msg}");
         // Never a credential in the message.
         assert!(!msg.contains("me@example.com"), "{msg}");
+        // Raw URL with userinfo or query string is still refused (not dropped or stripped).
+        let msg = load_error(&basic_env("https://me:hunter2@example.atlassian.net"), None);
+        assert!(msg.contains("user name or password"), "{msg}");
+        assert!(!msg.contains("hunter2"), "{msg}");
+        let msg = load_error(
+            &basic_env("https://example.atlassian.net?access_token=hunter2"),
+            None,
+        );
+        assert!(msg.contains("query string or fragment"), "{msg}");
+        assert!(!msg.contains("hunter2"), "{msg}");
     }
 
     #[test]
@@ -1245,6 +1257,75 @@ mod tests {
         assert!(scope.instance_url_error.unwrap().contains("unencrypted"));
         let mut scope = scope_status_from(&basic_env("https://example.atlassian.net"));
         apply_effective_instance(&mut scope, Some("http://jira.internal"), true);
+        assert_eq!(scope.instance_url_error, None);
+    }
+
+    #[test]
+    fn status_never_leaks_userinfo_passwords_or_query_secrets() {
+        for raw in [
+            "https://me:hunter2@example.atlassian.net",
+            "https:///me:hunter2@example.atlassian.net",
+            "https://example.atlassian.net?access_token=hunter2",
+            "https://example.atlassian.net#token=hunter2",
+        ] {
+            let scope = scope_status_from(&basic_env(raw));
+            assert_eq!(scope.configuration_state, ConfigurationState::Configured);
+            assert!(scope.instance_url_error.is_some(), "{raw}");
+            let yaml = serde_norway::to_string(&scope).unwrap();
+            assert!(!yaml.contains("hunter2"), "{raw}: leaked in YAML: {yaml}");
+        }
+        // Userinfo URL omits instance_url altogether; query/fragment keeps sanitized base.
+        let scope = scope_status_from(&basic_env("https://me:hunter2@example.atlassian.net"));
+        assert_eq!(scope.instance_url, None);
+        let scope = scope_status_from(&basic_env(
+            "https://example.atlassian.net/browse/PROJ-1?access_token=hunter2",
+        ));
+        assert_eq!(
+            scope.instance_url.as_deref(),
+            Some("https://example.atlassian.net/browse/PROJ-1")
+        );
+    }
+
+    #[test]
+    fn status_end_to_end_applies_instance_override_env() {
+        let guard = EnvGuard::take();
+        let _dir = with_empty_home(&guard);
+        std::env::set_var(ATLASSIAN_INSTANCE_URL, "https://configured.atlassian.net");
+        std::env::set_var(ATLASSIAN_EMAIL, "me@example.com");
+        std::env::set_var(ATLASSIAN_API_TOKEN, "tok");
+
+        // Invalid override replaces configured URL and surfaces instance_url_error.
+        std::env::set_var(ATLASSIAN_INSTANCE_OVERRIDE_ENV, "http://jira.internal");
+        let st = status();
+        let scope = &st.scopes[0];
+        assert_eq!(scope.instance_url.as_deref(), Some("http://jira.internal"));
+        assert!(
+            scope
+                .instance_url_error
+                .as_deref()
+                .is_some_and(|e| e.contains("unencrypted")),
+            "{scope:?}"
+        );
+
+        // Opt-in clears the error for non-Cloud plain HTTP.
+        std::env::set_var(ALLOW_INSECURE_HTTP_ENV, "1");
+        let st = status();
+        let scope = &st.scopes[0];
+        assert_eq!(scope.instance_url.as_deref(), Some("http://jira.internal"));
+        assert_eq!(scope.instance_url_error, None);
+
+        // Valid HTTPS override replaces configured URL cleanly.
+        std::env::remove_var(ALLOW_INSECURE_HTTP_ENV);
+        std::env::set_var(
+            ATLASSIAN_INSTANCE_OVERRIDE_ENV,
+            "https://override.atlassian.net/",
+        );
+        let st = status();
+        let scope = &st.scopes[0];
+        assert_eq!(
+            scope.instance_url.as_deref(),
+            Some("https://override.atlassian.net")
+        );
         assert_eq!(scope.instance_url_error, None);
     }
 

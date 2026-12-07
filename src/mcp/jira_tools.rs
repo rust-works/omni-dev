@@ -4356,7 +4356,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_yaml_requires_confirm_true() {
-        let client = mock_client("http://nowhere.invalid");
+        let client = mock_client("https://nowhere.invalid");
         let err = delete_yaml(&client, "PROJ-1", false).await.unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("Refusing to delete"));

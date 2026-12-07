@@ -6550,16 +6550,33 @@ impl AtlassianClient {
 
     /// Creates a client using Basic or Bearer credentials.
     ///
-    /// Rejects malformed URLs, embedded userinfo, query strings/fragments,
-    /// paths on Atlassian Cloud hosts, and plain `http://` targeting Atlassian
-    /// Cloud unconditionally via [`crate::atlassian::instance_url::validate_instance_url`].
-    /// For non-Cloud plain `http://` Server/Data Center URLs, credential
-    /// loading/saving ([`crate::atlassian::auth::load_credentials`],
-    /// [`crate::atlassian::auth::save_credentials`]) additionally enforces the
-    /// `OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP` opt-in.
+    /// Validates `instance_url` via
+    /// [`crate::atlassian::instance_url::validate_instance_url`] with
+    /// `allow_insecure_http = false`: refuses malformed URLs, embedded
+    /// userinfo, query strings/fragments, paths on Atlassian Cloud hosts, and
+    /// plain `http://` (except loopback). Call
+    /// [`Self::with_auth_allow_insecure_http`] to explicitly opt into plain
+    /// `http://` for a Server/Data Center instance on a trusted private
+    /// network.
     pub fn with_auth(instance_url: &str, auth: &AtlassianAuth) -> Result<Self> {
-        let instance_url =
-            crate::atlassian::instance_url::validate_instance_url(instance_url, true)?;
+        Self::with_auth_allow_insecure_http(instance_url, auth, false)
+    }
+
+    /// Creates a client using Basic or Bearer credentials with an explicit
+    /// plain-HTTP opt-in for Server/Data Center instances on a trusted private
+    /// network.
+    ///
+    /// Atlassian Cloud hosts (`*.atlassian.net`, `*.jira.com`) are never
+    /// accepted over `http://` even when `allow_insecure_http` is `true`.
+    pub fn with_auth_allow_insecure_http(
+        instance_url: &str,
+        auth: &AtlassianAuth,
+        allow_insecure_http: bool,
+    ) -> Result<Self> {
+        let instance_url = crate::atlassian::instance_url::validate_instance_url(
+            instance_url,
+            allow_insecure_http,
+        )?;
         auth.validate()?;
         let client = Client::builder()
             .connect_timeout(connect_timeout())
@@ -6586,8 +6603,18 @@ impl AtlassianClient {
     }
 
     /// Creates a client from stored credentials.
+    ///
+    /// Refuses plain `http://` unless `OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP`
+    /// is set in the active environment/settings (loopback needs no opt-in,
+    /// and Atlassian Cloud is never accepted over `http://`).
     pub fn from_credentials(creds: &crate::atlassian::auth::AtlassianCredentials) -> Result<Self> {
-        Self::with_auth(&creds.instance_url, &creds.auth)
+        let allow_insecure =
+            crate::atlassian::instance_url::validate_instance_url(&creds.instance_url, false)
+                .is_err()
+                && crate::atlassian::instance_url::allow_insecure_http(
+                    &crate::utils::settings::SettingsEnv::load(),
+                );
+        Self::with_auth_allow_insecure_http(&creds.instance_url, &creds.auth, allow_insecure)
     }
 
     /// Returns the instance URL.
@@ -9501,7 +9528,7 @@ mod pat_tests {
     }
 
     #[test]
-    fn with_auth_refuses_invalid_or_insecure_cloud_instance_urls() {
+    fn with_auth_refuses_invalid_or_insecure_instance_urls() {
         let auth = AtlassianAuth::Bearer {
             token: "private-pat".into(),
         };
@@ -9509,12 +9536,17 @@ mod pat_tests {
             ("example.atlassian.net", "does not start with https://"),
             ("http://example.atlassian.net", "unencrypted"),
             ("http://example.jira.com", "unencrypted"),
+            ("http://jira.internal", "unencrypted"),
             (
                 "https://example.atlassian.net/jira/browse/PROJ-1",
                 "Atlassian Cloud sites have none",
             ),
             (
                 "https://me:secret@jira.example.com",
+                "user name or password",
+            ),
+            (
+                "https:///me:secret@jira.example.com",
                 "user name or password",
             ),
             (
@@ -9529,6 +9561,50 @@ mod pat_tests {
             assert!(err.contains(expected), "{url}: {err}");
             assert!(!err.contains("secret"), "{url}: {err}");
         }
+        // Explicit opt-in permits non-Cloud http://, but never Cloud.
+        let dc = AtlassianClient::with_auth_allow_insecure_http(
+            "http://jira.internal:8080/jira/",
+            &auth,
+            true,
+        )
+        .unwrap();
+        assert_eq!(dc.instance_url(), "http://jira.internal:8080/jira");
+        assert!(AtlassianClient::with_auth_allow_insecure_http(
+            "http://example.atlassian.net",
+            &auth,
+            true,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn create_client_and_from_credentials_honour_insecure_http_opt_in() {
+        use crate::atlassian::auth::test_util::EnvGuard;
+        use crate::atlassian::auth::{AtlassianCredentials, ATLASSIAN_INSTANCE_URL, ATLASSIAN_PAT};
+        use crate::atlassian::instance_url::ALLOW_INSECURE_HTTP_ENV;
+
+        let guard = EnvGuard::take();
+        let _dir = guard.clear_credentials();
+        let creds = AtlassianCredentials {
+            instance_url: "http://jira.internal:8080/jira/".to_string(),
+            auth: AtlassianAuth::Bearer {
+                token: "private-pat".into(),
+            },
+        };
+        // Refused without opt-in.
+        assert!(AtlassianClient::from_credentials(&creds).is_err());
+
+        // Allowed end-to-end through create_client() and from_credentials() when opted in.
+        std::env::set_var(ATLASSIAN_INSTANCE_URL, "http://jira.internal:8080/jira/");
+        std::env::set_var(ATLASSIAN_PAT, "private-pat");
+        std::env::set_var(ALLOW_INSECURE_HTTP_ENV, "1");
+
+        let from_creds = AtlassianClient::from_credentials(&creds).unwrap();
+        assert_eq!(from_creds.instance_url(), "http://jira.internal:8080/jira");
+
+        let (client, instance_url) = crate::cli::atlassian::helpers::create_client().unwrap();
+        assert_eq!(client.instance_url(), "http://jira.internal:8080/jira");
+        assert_eq!(instance_url, "http://jira.internal:8080/jira");
     }
 
     #[tokio::test]

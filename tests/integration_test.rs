@@ -2309,41 +2309,92 @@ fn binary_route_draft_errors_precede_external_work() {
 fn binary_refuses_an_invalid_instance_url_before_any_request() {
     let dir = TempDir::new().unwrap();
     let log = dir.path().join("log.jsonl");
-    for (instance, opt_in, expected) in [
+    for (args, opt_in, expected) in [
         (
-            "example.atlassian.net",
+            &[
+                "atlassian",
+                "jira",
+                "--instance",
+                "example.atlassian.net",
+                "read",
+                "PROJ-1",
+            ][..],
             None,
             "use `https://example.atlassian.net`",
         ),
         (
-            "https://example.atlassian.net/jira/software/projects/PROJ",
+            &[
+                "atlassian",
+                "jira",
+                "--instance",
+                "https://example.atlassian.net/jira/software/projects/PROJ",
+                "read",
+                "PROJ-1",
+            ][..],
             None,
             "has a path (`/jira/software/projects/PROJ`)",
         ),
         (
-            "http://jira.invalid",
-            None,
-            "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1",
-        ),
-        ("http://example.atlassian.net", Some("1"), "unencrypted"),
-        ("http://example.jira.com", Some("1"), "unencrypted"),
-    ] {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"));
-        command
-            .args([
+            &[
                 "atlassian",
                 "jira",
                 "--instance",
-                instance,
+                "http://jira.invalid",
                 "read",
                 "PROJ-1",
-            ])
+            ][..],
+            None,
+            "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1",
+        ),
+        (
+            &[
+                "atlassian",
+                "jira",
+                "--instance",
+                "http://example.atlassian.net",
+                "read",
+                "PROJ-1",
+            ][..],
+            Some("1"),
+            "unencrypted",
+        ),
+        (
+            &[
+                "atlassian",
+                "jira",
+                "--instance",
+                "http://example.jira.com",
+                "read",
+                "PROJ-1",
+            ][..],
+            Some("1"),
+            "unencrypted",
+        ),
+        (
+            &[
+                "atlassian",
+                "auth",
+                "status",
+                "--instance",
+                "http://jira.invalid",
+            ][..],
+            None,
+            "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1",
+        ),
+    ] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"));
+        command
+            .args(args)
             .env("OMNI_DEV_LOG_FILE", &log)
             .env("HOME", dir.path())
             .env("ATLASSIAN_EMAIL", "user@test.com")
             .env("ATLASSIAN_API_TOKEN", "token")
             .env_remove("ATLASSIAN_INSTANCE_URL")
+            .env_remove("ATLASSIAN_API_TOKEN_FILE")
+            .env_remove("ATLASSIAN_API_TOKEN_COMMAND")
             .env_remove("ATLASSIAN_PAT")
+            .env_remove("ATLASSIAN_PAT_FILE")
+            .env_remove("ATLASSIAN_PAT_COMMAND")
             .env_remove("OMNI_DEV_ATLASSIAN_INSTANCE")
             .env_remove("OMNI_DEV_PROFILE")
             .env_remove("OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP");
@@ -2352,8 +2403,8 @@ fn binary_refuses_an_invalid_instance_url_before_any_request() {
         }
         let output = command.output().expect("failed to run binary");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "{instance}");
-        assert!(stderr.contains(expected), "{instance}: {stderr}");
+        assert!(!output.status.success(), "{args:?}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
     let http_records = fs::read_to_string(&log)
         .unwrap()

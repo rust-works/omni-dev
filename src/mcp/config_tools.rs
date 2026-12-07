@@ -130,5 +130,19 @@ mod tests {
         let ok_text =
             serde_json::to_string(&auth_status_result(&status_from(&ok_env)).unwrap()).unwrap();
         assert!(!ok_text.contains("instance_url_error"), "{ok_text}");
+
+        // Embedded passwords and query secrets must never appear in status YAML.
+        for raw in [
+            "https://me:hunter2@example.atlassian.net",
+            "https://example.atlassian.net?access_token=hunter2",
+        ] {
+            let env = MapEnv::new()
+                .with(ATLASSIAN_INSTANCE_URL, raw)
+                .with(ATLASSIAN_PAT, "never-return-pat");
+            let text =
+                serde_json::to_string(&auth_status_result(&status_from(&env)).unwrap()).unwrap();
+            assert!(text.contains("instance_url_error"), "{raw}: {text}");
+            assert!(!text.contains("hunter2"), "{raw}: leaked secret: {text}");
+        }
     }
 }
