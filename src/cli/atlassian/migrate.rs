@@ -15,9 +15,9 @@ use crate::atlassian::auth::{
 };
 use crate::atlassian::instance_url::sanitize_instance_url_for_display;
 use crate::atlassian::migrate::{
-    apply_changes, apply_to_target, check_login, collect, connection_keys, env_of, lock_target,
-    plan_map, read_target, write_target, Change, EnvMap, MapPlan, Origin, Setting, SourceMap,
-    OAUTH_PREFIX,
+    apply_changes, apply_to_target, check_login, collect, connection_keys, env_of, is_token_key,
+    lock_target, plan_map, read_target, withhold_url_from_oauth, write_target, Change, EnvMap,
+    MapPlan, Origin, Setting, SourceMap, JIRAIYA_ALLOW_INSECURE_HTTP, OAUTH_PREFIX,
 };
 use crate::cli::format::sanitize_for_terminal;
 use crate::utils::env::{EnvSource, SystemEnv};
@@ -118,8 +118,14 @@ impl SecretsCommand {
         let settings = Settings::load_from_path(&paths.source)?;
         let sources = collect(&settings, env, profile);
         if sources.is_empty() {
+            let selected = profile.map_or_else(String::new, |name| {
+                format!(
+                    " for profile '{}', the only one looked at (--profile or OMNI_DEV_PROFILE)",
+                    sanitize_for_terminal(name)
+                )
+            });
             bail!(
-                "Nothing to migrate: no Atlassian settings in {} or the environment",
+                "Nothing to migrate: no Atlassian settings in {} or the environment{selected}",
                 paths.source.display()
             );
         }
@@ -139,7 +145,9 @@ impl SecretsCommand {
         let interactive = !self.force;
         let accepted = if interactive {
             print_findings(out, paths, &plans)?;
-            ask_all(reader, out, paths, &plans)?
+            let mut accepted = ask_all(reader, out, paths, &plans)?;
+            keep_oauth_sites(out, &plans, &mut accepted, &target)?;
+            accepted
         } else {
             all_changes(&plans)
         };
@@ -311,6 +319,27 @@ fn ask_all(
     Ok(accepted)
 }
 
+/// Takes back an accepted instance URL that would sit beside an OAuth login
+/// for another site, and says so.
+fn keep_oauth_sites(
+    out: &mut dyn Write,
+    plans: &[MapPlan],
+    accepted: &mut [Vec<Change>],
+    target: &serde_json::Value,
+) -> Result<()> {
+    for (plan, changes) in plans.iter().zip(accepted) {
+        if withhold_url_from_oauth(&env_of(target, &plan.source.id), changes) {
+            writeln!(
+                out,
+                "Not writing {ATLASSIAN_INSTANCE_URL} ({}): the OAuth login there is for the \
+                 current site, and replacing the login was declined.",
+                map_name(plan)
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Fails if a map that was asked about no longer signs in the way it did when
 /// the questions were put.
 fn refuse_changed(
@@ -339,7 +368,7 @@ fn map_name(plan: &MapPlan) -> String {
     sanitize_for_terminal(&plan.source.id.to_string())
 }
 
-/// A value that may be shown: only the instance URL's and the email's.
+/// A value that may be shown: the instance URL, the email and the opt-in.
 fn shown(key: &str, value: &Secret) -> Option<String> {
     match key {
         ATLASSIAN_INSTANCE_URL => Some(
@@ -349,6 +378,16 @@ fn shown(key: &str, value: &Secret) -> Option<String> {
             ),
         ),
         ATLASSIAN_EMAIL => Some(sanitize_for_terminal(value.expose_secret())),
+        // A boolean; anything else is not repeated, in case it is not one.
+        JIRAIYA_ALLOW_INSECURE_HTTP => {
+            let value = value.expose_secret().trim().to_ascii_lowercase();
+            let known = ["1", "true", "yes", "0", "false", "no"].contains(&value.as_str());
+            Some(if known {
+                value
+            } else {
+                "(unrecognised value)".to_string()
+            })
+        }
         _ => None,
     }
 }
@@ -521,11 +560,6 @@ fn print_warnings(
     }
     let map = map_name(plan);
     let after = apply_changes(before, accepted);
-    let is_token = |key: &str| {
-        [ATLASSIAN_API_TOKEN, ATLASSIAN_PAT]
-            .iter()
-            .any(|name| jiraiya_spelling_names(name).iter().any(|s| s == key))
-    };
     let migrated = |setting: &Setting| {
         after.get(&setting.key).and_then(serde_json::Value::as_str)
             == Some(setting.value.expose_secret())
@@ -534,15 +568,15 @@ fn print_warnings(
     let url_migrated = source
         .iter()
         .any(|s| s.key == ATLASSIAN_INSTANCE_URL && migrated(s));
-    let token_migrated = source.iter().any(|s| is_token(&s.key) && migrated(s));
+    let token_migrated = source.iter().any(|s| is_token_key(&s.key) && migrated(s));
     let wrote_url = accepted
         .iter()
         .any(|c| c.setting.key == ATLASSIAN_INSTANCE_URL);
-    let wrote_token = accepted.iter().any(|c| is_token(&c.setting.key));
+    let wrote_token = accepted.iter().any(|c| is_token_key(&c.setting.key));
     let has_url = after.contains_key(ATLASSIAN_INSTANCE_URL);
     let has_token = after
         .keys()
-        .any(|k| is_token(k) || k.starts_with(OAUTH_PREFIX));
+        .any(|k| is_token_key(k) || k.starts_with(OAUTH_PREFIX));
     if wrote_token && !url_migrated && has_url {
         writeln!(
             out,
@@ -906,6 +940,73 @@ mod tests {
             out.contains("Warning (base): the migrated instance URL is paired"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_declined_token_keeps_the_oauth_logins_own_site() {
+        let home = Home::with_source(&json!({"env": {
+            "ATLASSIAN_INSTANCE_URL": "https://b.atlassian.net",
+            "ATLASSIAN_EMAIL": "e@x",
+            "ATLASSIAN_API_TOKEN": "new-sekret",
+        }}));
+        let target = json!({"env": {
+            "ATLASSIAN_INSTANCE_URL": "https://a.atlassian.net",
+            "ATLASSIAN_OAUTH_ACCESS_TOKEN": "oauth-sekret",
+            "ATLASSIAN_OAUTH_CLOUD_ID": "cloud-a",
+        }});
+        write(&home.paths.target, &target);
+        // URL and email yes, token no.
+        let (out, result) = run(&ASK, &home, "y\ny\nn\n");
+        result.unwrap();
+        assert!(
+            out.contains("Not writing ATLASSIAN_INSTANCE_URL (base)"),
+            "{out}"
+        );
+        let after = home.target();
+        assert_eq!(
+            after["env"]["ATLASSIAN_INSTANCE_URL"],
+            "https://a.atlassian.net"
+        );
+        assert_eq!(after["env"]["ATLASSIAN_EMAIL"], "e@x");
+
+        // With the token accepted the login is replaced, and so is the URL.
+        write(&home.paths.target, &target);
+        let (out, result) = run(&ASK, &home, "y\ny\ny\n");
+        result.unwrap();
+        assert!(!out.contains("Not writing"), "{out}");
+        assert_eq!(
+            home.target()["env"]["ATLASSIAN_INSTANCE_URL"],
+            "https://b.atlassian.net"
+        );
+    }
+
+    #[test]
+    fn the_opt_in_question_shows_the_boolean_but_nothing_else() {
+        let home = Home::with_source(&two_maps());
+        let mut target = migrated_two_maps();
+        target["profiles"]["dc"]["env"]["JIRAIYA_ALLOW_INSECURE_HTTP"] = json!("0");
+        write(&home.paths.target, &target);
+        let (out, result) = run(&ASK, &home, "y\n");
+        result.unwrap();
+        assert!(
+            out.contains("Overwrite JIRAIYA_ALLOW_INSECURE_HTTP: 0 -> 1"),
+            "{out}"
+        );
+
+        target["profiles"]["dc"]["env"]["JIRAIYA_ALLOW_INSECURE_HTTP"] = json!("pasted-sekret");
+        write(&home.paths.target, &target);
+        let (out, result) = run(&ASK, &home, "y\n");
+        result.unwrap();
+        assert!(out.contains("(unrecognised value) -> 1"), "{out}");
+        assert!(!out.contains("sekret"), "{out}");
+    }
+
+    #[test]
+    fn an_empty_selected_profile_is_named_in_the_error() {
+        let home = Home::with_source(&two_maps());
+        let (_, result) = run_with(&FORCE, &home, &MapEnv::new(), Some("empty"), "");
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("profile 'empty'"), "{error}");
     }
 
     #[test]

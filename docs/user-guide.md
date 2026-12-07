@@ -805,6 +805,8 @@ variable only fills what the file lacks:
   base map. With `--profile <NAME>` (or `OMNI_DEV_PROFILE`), only that profile
   is migrated, and the environment fills it.
 - An exported value that differs from the one copied is reported by name.
+- An export naming neither a site nor a token (an email, the opt-in) does not
+  by itself make a map to migrate.
 
 jiraiya ignores exported credential variables under a selected profile, so each
 migrated profile must be complete in its own map.
@@ -813,7 +815,9 @@ migrated profile must be complete in its own map.
 separately, and only `y` or `yes` accepts. A value the target already holds is
 not asked about. If input ends before the last question, nothing is written, so
 scripts need `--force`. Declining some settings can leave a login incomplete,
-or pair a token with a different site; both are warned about.
+or pair a token with a different site; both are warned about. One pairing is
+not written at all: where the target holds an OAuth login and you decline the
+token that would replace it, the instance URL is left as it was.
 
 **What is written.** Only the fields the migration needs change; other keys,
 profiles and sections are kept (key order and whitespace may change). Keys are
@@ -825,7 +829,9 @@ already identical but such keys are present, nothing is asked or removed: the
 map is skipped until you pass `--force` or remove them yourself.
 
 A map that would not be a usable login (both token modes, no token, email or
-instance URL, or a URL jiraiya would refuse) is skipped with the reason, the
+instance URL, or a URL jiraiya would refuse), or that would change the instance
+URL under credentials already in the target without migrating a token with it,
+is skipped with the reason, the
 other maps are still migrated, and the command exits non-zero. `--force` does
 not skip these checks.
 
