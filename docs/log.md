@@ -437,16 +437,17 @@ No secret material is ever written, under any code path:
 - The `OMNI_DEV_*` env snapshot redacts any name containing `TOKEN`, `SECRET`,
   `KEY`, `PASSWORD`, or `PASSWD`, and runs every other value through the URL
   redaction above.
-- Argv in the invocation record is scrubbed before writing, in both
-  `--flag value` and `--flag=value` forms: `--header` values naming a sensitive
-  header are redacted keeping the name (`Authorization: REDACTED`), inline
-  `--body` values are redacted (`@file` references are kept), and any flag
-  whose name has a `token`/`secret`/`password`/`passwd`/`key` segment has its
-  value redacted (flags ending in `-file`/`-path` carry paths and are exempt).
-  Every argv element is then run through the URL redaction above, so a secret
-  carried in a URL argument (e.g. `--url /path?access_token=…` or a presigned
-  target) is redacted even though `--url` is not a secret-bearing flag name;
-  benign argv passes through byte-identical.
+- Argv in `invocation`, `gh`, and `worktree` records (`command_line`) is
+  scrubbed before writing, in both `--flag value` and `--flag=value` forms:
+  `--header` values naming a sensitive header are redacted keeping the name
+  (`Authorization: REDACTED`), inline `--body` values are redacted (`@file`
+  references are kept), and any flag whose name has a
+  `token`/`secret`/`password`/`passwd`/`key` segment has its value redacted
+  (flags ending in `-file`/`-path` carry paths and are exempt). Every argv
+  element is then run through the URL redaction above, so a secret carried in a
+  URL argument (e.g. `--url /path?access_token=…` or a presigned target) is
+  redacted even though `--url` is not a secret-bearing flag name; benign argv
+  passes through byte-identical.
 - The `error` of every record (`http`, `invocation`, `gh`, and `worktree`) gets
   the URL redaction above for each URL it names. A failed request's error names
   the full request URL; it keeps the URL, with secret-looking parameter values
