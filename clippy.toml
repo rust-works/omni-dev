@@ -8,6 +8,11 @@ msrv = "1.92.0"
 # clone lacks (#2147, #2163). Every commit-graph walk goes through
 # `crate::git::shallow`; the sites that call libgit2 directly carry an `allow` that
 # says why it is safe there (#2176).
+#
+# `jiff::Timestamp::display_with_offset` writes jiff's minimal fraction width
+# rather than chrono's 0/3/6/9-digit rule (#2257, #2271); callers must go through
+# `crate::utils::time::rfc3339_offset` or `crate::utils::time::OffsetTimestamp`.
 disallowed-methods = [
     { path = "git2::Repository::graph_ahead_behind", reason = "use `crate::git::shallow::graph_ahead_behind`: libgit2 applies a shallow clone's cut only through the handle's own gitdir (#2147, #2163)" },
+    { path = "jiff::Timestamp::display_with_offset", reason = "use `crate::utils::time::rfc3339_offset` or `crate::utils::time::OffsetTimestamp`: jiff drops trailing fraction zeros (#2257, #2271)" },
 ]
