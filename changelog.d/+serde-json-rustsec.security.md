@@ -1,1 +1,0 @@
-- **`serde_json` updated to 1.0.157 to clear two RustSec advisories**: `serde_json` 1.0.157 fixes RUSTSEC-2026-0649 (deserializing `RawValue` from `Map` skipped JSON validation) and RUSTSEC-2026-0650 (stack overflow when parsing `Value` from crafted input using `$serde_json::private::RawValue` to bypass the recursion limit). Lockfile-only bump.

@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-08
+
+### Added
+- **`omni-dev ai gateway`: an Anthropic Messages gateway in front of OpenAI-protocol models** ([#2226](https://github.com/rust-works/omni-dev/issues/2226), [ADR-0098](docs/adrs/adr-0098.md)): Claude Code, the Anthropic SDKs and anything that honours `ANTHROPIC_BASE_URL` can now use models served by OpenAI, Ollama, LM Studio, vLLM, OpenRouter or Fireworks AI. The gateway serves `/v1/messages` (streaming and not), `/v1/messages/count_tokens` and `/v1/models` on `127.0.0.1`, behind a token, Host and Origin guards.
+  - It translates to Chat Completions or the Responses API, or passes through to an Anthropic-compatible upstream such as Fireworks' own Anthropic surface.
+  - It translates tools, `tool_choice`, thinking and effort, structured output, images, stop reasons and usage, and re-frames streams as Anthropic's full event sequence.
+  - The gateway signs the thinking blocks it returns and replays its own on the next turn.
+  - Every request field is classed as translated, ignored (reported in an `x-omni-dev-gateway-ignored` header) or rejected, in one table that `ai gateway fields` prints; unknown fields are rejected unless `OMNI_DEV_GATEWAY_UNKNOWN_FIELDS=warn`.
+  - `ai gateway serve` runs it in the foreground, `ai gateway env` prints the client settings, and the daemon hosts it as the `anthropic-gateway` service.
+  - A weekly job compares the field table with the Anthropic SDK's types.
+  - See [docs/anthropic-gateway.md](docs/anthropic-gateway.md).
+- **`atlassian migrate secrets` copies your Atlassian connection settings to jiraiya** ([#2285](https://github.com/rust-works/omni-dev/issues/2285)): the instance URL, email, API token or PAT (including `_FILE` and `_COMMAND` references, copied without being read or run) and the plain-HTTP opt-in move from `~/.omni-dev/settings.json`, with the environment filling gaps, into `~/.jiraiya/settings.json`, base map and profiles alike. Each setting is confirmed unless `--force` is given, `--dry-run` previews by key name, and no secret is printed.
+
+### Changed
+- **`omni-dev log` query diagnostics, quoted literals, and `--status` parity** ([#2216](https://github.com/rust-works/omni-dev/issues/2216), [#2218](https://github.com/rust-works/omni-dev/issues/2218)): `--query` now warns on stderr when a `field:value` term names a field that is neither built in nor a `context` key in any scanned record, suggesting the nearest built-in field or seen context key (`servce` → `service`), and `--status` and `status:` warn the same way when a legacy `drivemutation` status word appears in no scanned `drivemutation` record (`blokced` → `blocked`); in both cases stdout and the exit code stay unchanged (under `--follow`, warnings say "so far"). `--status` now shares the same matcher as `status:`, accepting comparisons (`>=400`) and legacy Drive-mutation status words (`blocked`, `blocked,written`) in addition to exact codes and classes. A `--query` word that is exactly one quoted string (`"not"`, `"12:34:56"`, `"status:5xx"`) is now always matched as literal text rather than an operator or a `field:value` term, and an empty `""` is rejected — callers that quoted a whole field term such as `"status:5xx"` should drop the outer quotes (`status:5xx`) or quote only the value (`cwd:"a b"`).
+- **YAML dependencies replaced, clearing two RustSec warnings** ([#2242](https://github.com/rust-works/omni-dev/issues/2242)): the unmaintained `serde_yaml` (RUSTSEC-2024-0449, via `unsafe-libyaml`) is now `serde_norway`, an API-compatible maintained fork that keeps the same parser, and `yaml-rust-davvid` (RUSTSEC-2021-0153, via `encoding`) is now `yaml-rust2`. YAML output differs only for multiline strings: one that does not end in a newline is written as a `|-` block scalar (previously `|`, which read back with an extra trailing newline), and one that cannot be written as a literal block, such as a line with trailing whitespace, is quoted. Strings with CRLF line endings now round-trip.
+- **`hyper`, `tao` and `tray-icon` updated, clearing three more RustSec warnings** ([#2242](https://github.com/rust-works/omni-dev/issues/2242)): `hyper` 1.13.0 drops the unmaintained `pin-utils` (RUSTSEC-2026-0441), and `tao` 0.38 / `tray-icon` 0.28 move their Linux GTK stack to gtk 0.19 / glib 0.22, removing `glib` 0.18 (RUSTSEC-2024-0429, unsound) and the unmaintained `proc-macro-error` (RUSTSEC-2024-0370).
+- **Minimum supported Rust version raised from 1.88 to 1.92** ([#2242](https://github.com/rust-works/omni-dev/issues/2242)): `tao` 0.38, `tray-icon` 0.28 and `muda` 0.22, which the RustSec fix above needs, require rustc 1.92. Installing from source (`cargo install omni-dev`) now needs Rust 1.92 or newer; prebuilt binaries are unaffected.
+- **`chrono` replaced by `jiff`, clearing RUSTSEC-2026-0543** ([#2257](https://github.com/rust-works/omni-dev/issues/2257)): `chrono` is unmaintained with no patched release. Every timestamp omni-dev writes keeps its exact form (RFC 3339 in UTC with `Z` and 0, 3, 6 or 9 fraction digits; a commit's date in its author's offset, `Z` for UTC), so persisted files, daemon replies and the request log read the same as before. `rmcp` is updated to 3.12.0 with its `chrono` feature turned off, so `chrono` is no longer in the dependency tree. For library users, public fields and functions that took or returned `chrono` types now use `jiff::Timestamp` and `jiff::SignedDuration`, and `CommitInfo::date` is an `omni_dev::utils::time::OffsetTimestamp`. A Datadog `--from`/`--to` given as epoch seconds past 9999-12-30T22:00:00Z, the last instant `jiff` holds, is now rejected as an invalid time range.
+
+### Removed
+- **BREAKING — the hidden `gmail` and `drive` stubs are deleted** ([#2224](https://github.com/rust-works/omni-dev/issues/2224), [ADR-0095](docs/adrs/adr-0095.md)): the one-release stubs that v0.47.0 left behind after the move to [gwi](https://github.com/rust-works/gwi) ([#2203](https://github.com/rust-works/omni-dev/issues/2203)) are gone, so `omni-dev gmail ...` and `omni-dev drive ...` now fail with clap's unrecognised-subcommand error instead of a message pointing at gwi. Use `gwi gmail ...` and `gwi drive ...` (install with `cargo install --git https://github.com/rust-works/gwi`), `gwi import` to copy your accounts and settings from `~/.omni-dev`, and `gwi-mcp` for the MCP tools.
+- **The library's secret-file writer is removed** ([#2225](https://github.com/rust-works/omni-dev/issues/2225)): `omni_dev::utils::secret_env::write_secret_file`, `plan_secret_file_write` and `SecretFileWrite`, with the `SecretEnvError::Unwritable` and `SecretEnvError::HoldsJson` variants only they returned, are gone. Their one user was the named Gmail and Drive account login, which moved to [gwi](https://github.com/rust-works/gwi) in [#2203](https://github.com/rust-works/omni-dev/issues/2203). Reading secrets (`secret_var`, `secret_var_any`, `read_secret_file`, `resolve_secret_pair` and the `_FILE`/`_COMMAND` companions) is unchanged, and no command changes behaviour. Rust code that called the removed items needs updating.
+
+### Fixed
+- **HTTP 529 retry notices no longer report "Rate limited"** ([#2261](https://github.com/rust-works/omni-dev/issues/2261)): retrying a Jev `529` overload response now logs `Server overloaded (529). Retrying in ...` to stderr instead of `Rate limited (529)`, keeping `Rate limited (429)` unchanged for `429` responses and falling back to `Got HTTP <status>` for any other retried status.
+- **The OpenAI backend no longer sends `o3`, `o4` and provider-prefixed reasoning models parameters they refuse**: only ids starting with `gpt-5` or `o1` were recognised as reasoning models, so the rest of the o-series, and a prefixed id such as `openai/gpt-5`, were sent `max_tokens` and a non-default temperature instead of `max_completion_tokens`.
+
+### Security
+- **TLS, certificate-store, zlib, MCP and Tokio dependencies updated to clear 11 RustSec vulnerabilities and one unsoundness advisory** ([#2239](https://github.com/rust-works/omni-dev/issues/2239)): `rustls` 0.23.46 (RUSTSEC-2026-0346 to -0349: `Debug` output exposing TLS secrets, data sent to the outer server after ECH rejection, pre-authentication Brotli certificate decompression of up to 1 GiB, and a ServerHello key-exchange downgrade), `rustls-webpki` 0.103.16 (RUSTSEC-2026-0382, distrusted intermediates accepted), `webpki-roots` and `webpki-root-certs` 1.0.11 (RUSTSEC-2026-0381 and -0383, distrusted emSign intermediates), `libz-sys` 1.1.32 (RUSTSEC-2026-0418, build script leaking environment variables) and `rmcp` 3.9.0 (RUSTSEC-2026-0457, -0461 and -0462, in its OAuth client and Streamable HTTP transports, which the stdio MCP server does not use). `tokio` 1.54.1 clears RUSTSEC-2026-0386 (`AsyncFd::new` I/O safety), which `cargo deny` reports as an error because `tokio` is a direct dependency; `chacha20` and `clipboard-win` move off yanked releases. The TLS and certificate fixes apply to every outbound HTTPS request. All are lockfile-only bumps.
+- **The Atlassian instance URL is validated before credentials are sent to it** ([#2279](https://github.com/rust-works/omni-dev/issues/2279)):
+  `atlassian auth login`, `ATLASSIAN_INSTANCE_URL`, `--instance`,
+  `OMNI_DEV_ATLASSIAN_INSTANCE`, and `AtlassianClient::with_auth` refuse, with
+  the URL to use, an address without a scheme, a browser address with a path on
+  an Atlassian Cloud site (`*.atlassian.net` or legacy `*.jira.com`), a query
+  string, fragment or user name, and `http://`, which sent credentials
+  unencrypted. A plain-HTTP Server or Data Center site needs
+  `OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1` (or
+  `AtlassianClient::with_auth_allow_insecure_http` in library callers);
+  Atlassian Cloud is never used over `http://`, and loopback addresses need no
+  opt-in. `atlassian_auth_status` reports the problem as `instance_url_error`
+  without echoing embedded userinfo or query/fragment secrets.
+- **The request log redacts URLs in error text, `;`-separated parameters, nested URLs, and userinfo passwords** ([#2280](https://github.com/rust-works/omni-dev/issues/2280)):
+  a failed request's `error` names the full request URL and reached `log.jsonl`
+  unredacted across `http`, `invocation`, `gh`, and `worktree` records; URL
+  redaction also split queries only on `&`, never looked inside parameter
+  values, and left `scheme://user:password@host` userinfo passwords and URLs
+  inside `OMNI_DEV_*` env values as written. Secret values in all of those
+  positions (including `;`-separated parameters, nested raw or percent-encoded
+  URLs and parameter lists up to a bounded depth, and userinfo passwords) are
+  now replaced with `REDACTED`, while text with nothing to redact is still
+  recorded unchanged.
+- **A `settings.json` parse error no longer quotes the file** ([#2281](https://github.com/rust-works/omni-dev/issues/2281)): a value of the wrong type was repeated in the error, so a misplaced API token could reach the terminal, the MCP client's log or the request log. The error now gives only the file, the kind of mistake, and its line and column.
+- **zlib, QUIC and URL-parsing dependencies updated to clear three RustSec vulnerabilities and one unsoundness advisory**: `libz-sys` 1.1.33 (RUSTSEC-2026-0544, heap buffer overflow), `quinn-udp` 0.5.16 (RUSTSEC-2026-0538, receive loop can spin after a truncated datagram), `url` 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()` on nested `blob:` URLs) and `rustix` 1.1.6 (RUSTSEC-2026-0486, xattr functions with a zero-length buffer). All are lockfile-only bumps.
+- **`serde_json` updated to 1.0.157 to clear two RustSec advisories**: `serde_json` 1.0.157 fixes RUSTSEC-2026-0649 (deserializing `RawValue` from `Map` skipped JSON validation) and RUSTSEC-2026-0650 (stack overflow when parsing `Value` from crafted input using `$serde_json::private::RawValue` to bypass the recursion limit). Lockfile-only bump.
+
+### Documentation
+- **Remaining Google Workspace docs, comments and fixtures trimmed after the move to gwi** ([#2236](https://github.com/rust-works/omni-dev/issues/2236)): the gwi sections in the README, user guide and MCP reference are now short pointers, the stale `gmail-sync.yaml` note is gone, test comments and generic test fixtures no longer name Gmail, and the legacy `drivemutation`/`audit` log kinds record when they can be removed. The relocated ADR copies and the privacy policy stay.
+
 ## [0.47.0] - 2026-11-09
 
 ### Added
@@ -1963,7 +2022,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation and community files (README, CONTRIBUTING, CODE_OF_CONDUCT)
 - BSD 3-Clause license
 
-[Unreleased]: https://github.com/rust-works/omni-dev/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/rust-works/omni-dev/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/rust-works/omni-dev/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/rust-works/omni-dev/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/rust-works/omni-dev/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/rust-works/omni-dev/compare/v0.44.0...v0.45.0
