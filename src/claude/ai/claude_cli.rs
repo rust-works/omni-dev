@@ -2735,6 +2735,39 @@ mod tests {
             });
     }
 
+    /// Polls `pid_file` until it contains a non-empty string or `deadline`
+    /// elapses. On timeout, returns a diagnostic error capturing `child`'s
+    /// status (whether it is still running or already exited) and the file's
+    /// observed state so a timeout leaves actionable evidence (#2270).
+    #[cfg(unix)]
+    async fn wait_for_pid_file(
+        pid_file: &Path,
+        child: &mut tokio::process::Child,
+        deadline: Duration,
+    ) -> std::result::Result<String, String> {
+        tokio::time::timeout(deadline, async {
+            loop {
+                if let Ok(s) = std::fs::read_to_string(pid_file) {
+                    if !s.trim().is_empty() {
+                        return s;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            let child_pid = child.id();
+            let child_status = child.try_wait();
+            let file_state = std::fs::read_to_string(pid_file);
+            format!(
+                "shim did not write PID file within {deadline:?} \
+                 (child_pid={child_pid:?}, try_wait={child_status:?}, \
+                 pid_file={file_state:?})"
+            )
+        })
+    }
+
     /// Companion to `timeout_reaps_full_process_group`: same shim
     /// shape, but the inner I/O fails (write task errors via a closed
     /// pipe by exiting fast) is not what we want here — instead we
@@ -2753,7 +2786,10 @@ mod tests {
             "#!/bin/sh\nsleep 30 &\nprintf '%s' \"$!\" > '{}'\nsleep 30\n",
             pid_file.display()
         );
-        write_exec_script(&shim, &script);
+        // Warmed: the first exec of a freshly-written file can stall on a
+        // loaded macOS host (page-in plus quarantine/Gatekeeper), and the
+        // warm-up guard exits before spawning the background sleeper (#2270).
+        write_warmed_exec_script(&shim, &script);
 
         let mut cmd = tokio::process::Command::new(&shim);
         cmd.stdin(Stdio::null())
@@ -2768,21 +2804,17 @@ mod tests {
             .await
             .expect("spawn shim");
 
-        // Wait until the shim has written its sleeper PID — the file
-        // appears after a few ms in practice, but poll defensively.
-        let pid_path = pid_file.clone();
-        let pid_str = tokio::time::timeout(Duration::from_secs(2), async move {
-            loop {
-                if let Ok(s) = std::fs::read_to_string(&pid_path) {
-                    if !s.trim().is_empty() {
-                        return s;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+        // Wait until the shim has written its sleeper PID — returns as soon as
+        // the file is non-empty, so a generous deadline costs nothing on a
+        // passing run while guarding against host load spikes (#2270).
+        let pid_str = match wait_for_pid_file(&pid_file, &mut child, Duration::from_secs(10)).await
+        {
+            Ok(s) => s,
+            Err(msg) => {
+                kill_and_reap(&mut child).await;
+                panic!("{msg}");
             }
-        })
-        .await
-        .expect("shim wrote PID");
+        };
         let sleeper_pid: i32 = pid_str.trim().parse().expect("valid pid");
 
         kill_and_reap(&mut child).await;
@@ -2795,6 +2827,45 @@ mod tests {
                      kill_and_reap"
                 )
             });
+    }
+
+    /// `wait_for_pid_file` must report a diagnostic error including the
+    /// child's status when the PID file never appears before the deadline.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn wait_for_pid_file_reports_diagnostics_on_timeout() {
+        let _guard = shim_lock();
+        let tmp = TempDir::new().unwrap();
+        let missing_pid_file = tmp.path().join("never-written.pid");
+        let shim = tmp.path().join("silent-shim");
+        write_warmed_exec_script(&shim, "#!/bin/sh\nsleep 30\n");
+
+        let mut cmd = tokio::process::Command::new(&shim);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let mut child = spawn_with_etxtbsy_retry(&mut cmd)
+            .await
+            .expect("spawn shim");
+
+        let err = wait_for_pid_file(&missing_pid_file, &mut child, Duration::from_millis(50))
+            .await
+            .expect_err("expected timeout error when PID file is never written");
+        kill_and_reap(&mut child).await;
+
+        assert!(
+            err.contains("did not write PID file"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            err.contains("try_wait="),
+            "timeout error should include child try_wait status: {err}"
+        );
+        assert!(
+            err.contains("pid_file="),
+            "timeout error should include pid_file state: {err}"
+        );
     }
 
     /// `kill_and_reap` must tolerate a child that has already exited.
