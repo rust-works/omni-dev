@@ -233,7 +233,7 @@ mod tests {
         let now = Timestamp::now();
         assert!(
             started <= now + jiff::SignedDuration::from_secs(2),
-            "{started} vs {now}"
+            "{started:?} vs {now:?}"
         );
         assert!(started > now - jiff::SignedDuration::from_hours(24 * 365));
     }

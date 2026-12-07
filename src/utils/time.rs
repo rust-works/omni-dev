@@ -12,9 +12,11 @@
 //! - [`rfc3339_secs`] / [`rfc3339_millis`]: a fixed 0 or 3 fraction digits,
 //!   truncated rather than rounded.
 //! - [`serde_rfc3339`]: the `#[serde(with = ...)]` module every serialized
-//!   [`Timestamp`] field uses. jiff's own serde impl writes the fewest
-//!   fraction digits, so a field without the attribute would change its output
-//!   with no compile error; a test in this module fails when one is missing.
+//!   [`Timestamp`] field uses. `jiff`'s `serde` feature is deliberately left off
+//!   so `jiff::Timestamp` does not implement `Serialize` or `Deserialize` at all
+//!   in this crate — any unannotated field, `json!({ "at": ts })`, or direct
+//!   `serde_json::to_value(ts)` fails to compile (#2271). A source guard in this
+//!   module still checks fields in case a downstream build enables `jiff/serde`.
 //! - [`OffsetTimestamp`]: an instant that keeps the UTC offset it was recorded
 //!   in, for a commit's author date.
 
@@ -95,7 +97,7 @@ pub fn parse_date_as_utc_midnight(s: &str) -> Result<Timestamp, jiff::Error> {
 /// field: writes [`rfc3339`], and reads any RFC 3339 timestamp with an offset
 /// (`Z` or numeric), normalized to the instant.
 pub mod serde_rfc3339 {
-    use super::{rfc3339, Deserialize, Deserializer, Serializer, Timestamp};
+    use super::{rfc3339, Deserializer, Serializer, Timestamp};
 
     /// Writes `ts` as [`rfc3339`].
     ///
@@ -113,7 +115,21 @@ pub mod serde_rfc3339 {
     /// When the value is not a string holding an RFC 3339 timestamp with an
     /// offset.
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
-        Timestamp::deserialize(deserializer)
+        struct TimestampVisitor;
+
+        impl serde::de::Visitor<'_> for TimestampVisitor {
+            type Value = Timestamp;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an RFC 3339 timestamp string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                v.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_str(TimestampVisitor)
     }
 
     /// The same for an `Option<Timestamp>` field. A missing field still needs
@@ -127,6 +143,12 @@ pub mod serde_rfc3339 {
         impl Serialize for Rfc3339 {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 super::serialize(&self.0, serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for Rfc3339 {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                super::deserialize(deserializer).map(Self)
             }
         }
 
@@ -156,7 +178,7 @@ pub mod serde_rfc3339 {
         pub fn deserialize<'de, D: Deserializer<'de>>(
             deserializer: D,
         ) -> Result<Option<Timestamp>, D::Error> {
-            Option::<Timestamp>::deserialize(deserializer)
+            Option::<Rfc3339>::deserialize(deserializer).map(|opt| opt.map(|r| r.0))
         }
     }
 }
@@ -357,6 +379,10 @@ mod tests {
     fn a_timestamp_without_an_offset_is_rejected() {
         assert!(serde_json::from_str::<Fields>(r#"{"at":"2026-01-01T00:00:00"}"#).is_err());
         assert!(serde_json::from_str::<Fields>(r#"{"at":"yesterday"}"#).is_err());
+        assert!(serde_json::from_str::<Fields>(r#"{"at":42}"#).is_err());
+        assert!(
+            serde_json::from_str::<Fields>(r#"{"at":"2026-01-01T00:00:00Z","maybe":42}"#).is_err()
+        );
     }
 
     #[test]
@@ -406,7 +432,48 @@ mod tests {
         assert!(serde_json::from_str::<OffsetTimestamp>("42").is_err());
     }
 
-    // ── Guard: every serialized `Timestamp` field writes the pinned form ──
+    // ── Guard: every serialized `Timestamp` uses the pinned form ──────────
+    //
+    // Enforcement boundary (#2271):
+    // - `Serialize` / `Deserialize` (including `json!({ "at": ts })`,
+    //   `serde_json::to_value`, and unannotated struct/enum fields): prevented
+    //   at compile time by leaving `jiff`'s `serde` Cargo feature disabled.
+    //   `jiff_timestamp_does_not_implement_serde` below fails to compile if
+    //   `jiff/serde` is ever re-enabled directly or transitively by another
+    //   dependency, and `every_serialized_timestamp_field_uses_the_pinned_form`
+    //   remains as defense-in-depth for downstream builds that unify `jiff/serde`.
+    // - `jiff::Timestamp::display_with_offset`: banned via `disallowed-methods`
+    //   in `clippy.toml`.
+    // - `Display` / `ToString` (`format!("{ts}")`, `ts.to_string()`): accepted
+    //   residual risk. Clippy's `disallowed-methods` does not match trait-impl
+    //   paths (`<jiff::Timestamp as Display>::fmt` / `ToString::to_string`)
+    //   inside formatting macros, and wrapping `jiff::Timestamp` in a crate-wide
+    //   newtype solely for `Display` would churn public APIs and arithmetic sites
+    //   now that serde is already compile-time blocked. A type-aware compiler
+    //   audit (temporarily removing `impl Display for Timestamp` and
+    //   `impl Display for TimestampDisplayWithOffset` in a local `jiff` copy and
+    //   running `cargo check --all-targets --all-features`) confirmed zero
+    //   production `Display` / `ToString` uses on `main`.
+
+    #[test]
+    fn jiff_timestamp_does_not_implement_serde() {
+        // Fails to compile with E0283 (ambiguous trait impl) if `jiff/serde` is
+        // ever enabled in `Cargo.toml` or transitively by a dependency (#2271).
+        trait AmbiguousIfSerialize<A> {
+            fn check() {}
+        }
+        impl<T: ?Sized> AmbiguousIfSerialize<()> for T {}
+        impl<T: ?Sized + Serialize> AmbiguousIfSerialize<(u8,)> for T {}
+
+        trait AmbiguousIfDeserialize<A> {
+            fn check() {}
+        }
+        impl<T: ?Sized> AmbiguousIfDeserialize<()> for T {}
+        impl<'de, T: Deserialize<'de>> AmbiguousIfDeserialize<(u8,)> for T {}
+
+        <Timestamp as AmbiguousIfSerialize<_>>::check();
+        <Timestamp as AmbiguousIfDeserialize<_>>::check();
+    }
 
     /// `(line, field)` of every `Timestamp` field, in a type deriving
     /// `Serialize` or `Deserialize`, whose attributes neither route it through
