@@ -115,6 +115,24 @@ pub(crate) struct SourceMap {
     pub notes: Vec<String>,
 }
 
+impl SourceMap {
+    /// Whether there is a map to migrate. A stray export that names neither a
+    /// site nor a token (an email, the opt-in) does not make one by itself.
+    fn is_worth_migrating(&self) -> bool {
+        !self.problems.is_empty()
+            || self.settings.iter().any(|s| {
+                s.origin == Origin::File || s.key == ATLASSIAN_INSTANCE_URL || is_token_key(&s.key)
+            })
+    }
+}
+
+/// Whether `key` is any spelling jiraiya reads a token from.
+pub(crate) fn is_token_key(key: &str) -> bool {
+    [ATLASSIAN_API_TOKEN, ATLASSIAN_PAT]
+        .iter()
+        .any(|name| jiraiya_spelling_names(name).iter().any(|s| s == key))
+}
+
 /// A single `env` map as an [`EnvSource`]; a missing one holds nothing.
 struct Layer<'a>(Option<&'a HashMap<String, String>>);
 
@@ -158,7 +176,7 @@ pub(crate) fn collect(
             maps.push(collect_map(MapId::Profile(name.clone()), file, env, false));
         }
     }
-    maps.retain(|map| !map.settings.is_empty() || !map.problems.is_empty());
+    maps.retain(SourceMap::is_worth_migrating);
     maps
 }
 
@@ -498,6 +516,15 @@ pub(crate) fn plan_map(
         }
     }
     if source.problems.is_empty() {
+        if !source.settings.iter().any(|s| is_token_key(&s.key))
+            && changes_instance_url(target, &changes)
+            && has_credentials(target)
+        {
+            skip.push(format!(
+                "it would change the {ATLASSIAN_INSTANCE_URL} that the credentials already in \
+                 the target are sent to, with no token migrated along with it"
+            ));
+        }
         skip.extend(check_login(&apply_changes(target, &changes)));
     }
     MapPlan {
@@ -507,18 +534,42 @@ pub(crate) fn plan_map(
     }
 }
 
+/// Whether `env` holds a token or a login of any kind.
+fn has_credentials(env: &EnvMap) -> bool {
+    has_oauth_login(env)
+        || [ATLASSIAN_API_TOKEN, ATLASSIAN_PAT]
+            .iter()
+            .any(|name| !held_spellings(env, name).is_empty())
+}
+
+/// Whether `changes` would give `target` a different instance URL.
+fn changes_instance_url(target: &EnvMap, changes: &[Change]) -> bool {
+    changes.iter().any(|c| {
+        c.setting.key == ATLASSIAN_INSTANCE_URL
+            && value_of(target, ATLASSIAN_INSTANCE_URL) != Some(c.setting.value.expose_secret())
+    })
+}
+
+/// Drops a new instance URL from `changes` if `target`'s OAuth login would
+/// outlive them (its token was declined). jiraiya takes the login's site from
+/// that URL but sends requests to the login's own cloud ID, so the URL would
+/// name one site while another is worked on. Returns whether it dropped one.
+pub(crate) fn withhold_url_from_oauth(target: &EnvMap, changes: &mut Vec<Change>) -> bool {
+    if !changes_instance_url(target, changes) || !has_oauth_login(&apply_changes(target, changes)) {
+        return false;
+    }
+    changes.retain(|c| c.setting.key != ATLASSIAN_INSTANCE_URL);
+    true
+}
+
 /// The keys in `target` that would break a login whose secret is written
 /// under `key`: other spellings of it, the other mode's token, and an OAuth
 /// login. Empty when `key` is not a secret.
 fn removals_for(key: &str, target: &EnvMap) -> Vec<String> {
-    let tokens = [ATLASSIAN_API_TOKEN, ATLASSIAN_PAT];
-    if !tokens
-        .iter()
-        .any(|name| jiraiya_spelling_names(name).iter().any(|s| s == key))
-    {
+    if !is_token_key(key) {
         return Vec::new();
     }
-    let mut removes: Vec<String> = tokens
+    let mut removes: Vec<String> = [ATLASSIAN_API_TOKEN, ATLASSIAN_PAT]
         .iter()
         .flat_map(|name| held_spellings(target, name))
         .filter(|held| held != key)
@@ -595,11 +646,24 @@ pub(crate) fn check_login(env: &EnvMap) -> Vec<String> {
         Some(url) => {
             let allow = truthy_var(&OptIn(env), JIRAIYA_ALLOW_INSECURE_HTTP);
             if let Err(e) = validate_instance_url(url, allow) {
-                reasons.push(e.to_string());
+                reasons.push(url_reason(&e.to_string()));
             }
         }
     }
     reasons
+}
+
+/// [`validate_instance_url`]'s message, with its advice about the opt-in
+/// pointed at the map being checked.
+fn url_reason(message: &str) -> String {
+    if !message.contains(ALLOW_INSECURE_HTTP_ENV) {
+        return message.to_string();
+    }
+    format!(
+        "{} (in this map: in jiraiya's file, or as {ALLOW_INSECURE_HTTP_ENV} in omni-dev's, \
+         from where it is migrated)",
+        message.replace(ALLOW_INSECURE_HTTP_ENV, JIRAIYA_ALLOW_INSECURE_HTTP)
+    )
 }
 
 /// A target map as an [`EnvSource`], for the boolean opt-in.
@@ -1077,6 +1141,53 @@ mod tests {
         let user = reasons("https://me:hunter2@jira.example.com", "");
         assert!(user.contains("user name"), "{user}");
         assert!(!user.contains("hunter2"), "{user}");
+    }
+
+    #[test]
+    fn a_stray_export_does_not_make_a_map() {
+        let env = MapEnv::new()
+            .with("ATLASSIAN_EMAIL", "e@x")
+            .with("OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP", "1");
+        assert!(collect(&Settings::default(), &env, None).is_empty());
+        // The same keys written in the file are configuration, and are checked.
+        let file = settings(json!({"env": {"ATLASSIAN_EMAIL": "e@x"}}));
+        assert_eq!(collect(&file, &MapEnv::new(), None).len(), 1);
+    }
+
+    #[test]
+    fn a_url_without_a_token_never_redirects_the_targets_credentials() {
+        let file = settings(json!({"env": {"ATLASSIAN_INSTANCE_URL": "https://b.atlassian.net"}}));
+        let source = collect(&file, &MapEnv::new(), None).remove(0);
+        for url in [json!("https://a.atlassian.net"), json!("")] {
+            let target = env_map(json!({
+                "ATLASSIAN_INSTANCE_URL": url,
+                "ATLASSIAN_PAT": "a-sekret",
+            }));
+            for force in [false, true] {
+                let skip = plan_map(&source, &target, force).skip.join("\n");
+                assert!(skip.contains("no token migrated along with it"), "{skip}");
+            }
+        }
+        // The URL it already has is not a redirect.
+        let target = env_map(json!({
+            "ATLASSIAN_INSTANCE_URL": "https://b.atlassian.net",
+            "ATLASSIAN_PAT": "a-sekret",
+        }));
+        assert!(plan_map(&source, &target, true).skip.is_empty());
+    }
+
+    #[test]
+    fn the_opt_in_advice_names_jiraiyas_key() {
+        let reasons = check_login(&env_map(json!({
+            "ATLASSIAN_INSTANCE_URL": "http://jira.internal",
+            "ATLASSIAN_PAT": "p",
+        })))
+        .join("\n");
+        assert!(
+            reasons.contains("set JIRAIYA_ALLOW_INSECURE_HTTP=1"),
+            "{reasons}"
+        );
+        assert!(reasons.contains("from where it is migrated"), "{reasons}");
     }
 
     #[test]
