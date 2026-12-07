@@ -103,7 +103,7 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
 | `--since <DUR_OR_TS>` | Lower time bound: a relative window (`30m`, `2h`, `1d`, `1w`, `45s`), a date (`2026-07-01`), or an RFC3339 timestamp. |
 | `--until <DUR_OR_TS>` | Upper time bound: same forms as `--since` (a relative value means that long ago). Pair with `--since` for a bounded window. |
 | `--method <METHOD>` | HTTP method (case-insensitive). |
-| `--status <STATUS>` | Exact (`200`), class (`5xx`), or comma list (`4xx,5xx`). |
+| `--status <STATUS>` | Exact (`200`), class (`5xx`), comma list (`4xx,5xx`), comparison (`>=400`), or a legacy Drive-mutation status such as `blocked` (exact, case-insensitive; comma list accepted). Same values as `status:` in `--query`. |
 | `--service <NAME>` | `jira`, `confluence`, `datadog`, `browser-bridge`, `snowflake`, `transcript`, `anthropic`, `bedrock`, `openai`, `ollama`, `claude-cli`. |
 | `--command <PATH>` | Resolved command-path prefix on whole segments, e.g. `"jira read"`. |
 | `--url <SUBSTR>` | Substring of the request URL. |
@@ -124,19 +124,26 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
 ### The `--query` mini-language
 
 - **Structured terms:** `field:value` — `kind`, `source`, `service`, `method`,
-  `status` (supports `5xx`), `command`, `url`, `id`, `invocation_id` (alias
-  `inv`), `mcp_tool` (alias `tool`), `via_daemon`, `error`, plus the fields that
-  were previously reachable only through `--grep`: `exit_code` (alias `exit`),
-  `duration_ms` (aliases `duration`, `dur`), `elapsed_ms` (alias `elapsed`),
-  `hostname` (alias `host`), `system_user` (alias `user`), `cwd`, and
-  `auth_principal` (alias `principal`). Field matching is shared with the flags,
-  so `--status 5xx` and `status:5xx` behave identically.
+  `status` (supports `5xx`, `>=400`, and legacy `drivemutation` statuses),
+  `command`, `url`, `id`, `invocation_id` (alias `inv`), `mcp_tool` (alias
+  `tool`), `via_daemon`, `error`, plus the fields that were previously reachable
+  only through `--grep`: `exit_code` (alias `exit`), `duration_ms` (aliases
+  `duration`, `dur`), `elapsed_ms` (alias `elapsed`), `hostname` (alias `host`),
+  `system_user` (alias `user`), `cwd`, and `auth_principal` (alias `principal`).
+  Status matching is shared with `--status`, so `--status 5xx` and `status:5xx`
+  (and `--status blocked` and `status:blocked`) behave identically.
 - **`status` is kind-aware:** for every kind but the legacy `drivemutation` it
   matches the HTTP `status_code` (class or comparator syntax, below). A
   `drivemutation` record has no `status_code` — its domain status (`blocked`, `written`,
-  `stale-revision`, ...) lives in the `context` map instead, so `status:` there
-  matches `context["status"]` by exact case-insensitive equality, e.g.
-  `kind:drivemutation status:blocked`.
+  `stale-revision`, ...) lives in the `context` map instead, so `status:` (and
+  `--status`) there matches `context["status"]` by exact case-insensitive
+  equality (a comma list is accepted), e.g. `kind:drivemutation status:blocked`.
+  The status set is free-form text, so a word cannot be checked up front;
+  instead, when a `--status` or `status:` word is the status of none of the
+  scanned `drivemutation` records, a warning on stderr names it and suggests the
+  nearest status it has seen (`blokced` → `blocked`). A valid status that
+  happens to be absent draws the warning without a suggestion, and a log with no
+  `drivemutation` record draws none. The exit code and stdout are unchanged.
 - **Numeric comparisons:** numeric fields (`exit_code`, `duration_ms`,
   `elapsed_ms`, and `status`) accept a leading comparator — `>`, `>=`, `<`,
   `<=`, or bare `=`/`N` for equality — so slow requests and failed runs are
@@ -147,10 +154,17 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
   match a case-insensitive substring.
 - **Context fields:** any other field name falls back to the record's free-form
   `context` map (case-insensitive substring), so worktree recovery fields query
-  directly: `branch:issue-1392`, `path:demo-wt`.
-- **Bare tokens** are fuzzy substring matches against the raw JSON line.
+  directly: `branch:issue-1392`, `path:demo-wt`. When a non-built-in field
+  appears in no scanned record's `context`, a warning on stderr names it and
+  suggests the nearest built-in field or seen context key (`servce` → `service`);
+  the exit code and stdout are unchanged (under `--follow`, warnings say "so far").
+- **Bare tokens** are fuzzy substring matches against the raw JSON line. A word
+  that is exactly one quoted string (`"not"`, `"12:34:56"`, `"status:5xx"`) is
+  always searched as literal text — never an operator and never a `field:value`
+  term — and an empty `""` is rejected.
 - **Operators:** `AND` (also implicit between adjacent terms), `OR`, `NOT` (or a
-  leading `-`), and parentheses. Use `"quotes"` for a value containing spaces.
+  leading `-`), and parentheses. Use `"quotes"` inside a `field:"value"` term
+  for a value containing spaces.
 
 ```bash
 omni-dev log --query 'kind:http AND (status:5xx OR method:POST)'

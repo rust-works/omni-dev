@@ -4421,13 +4421,13 @@ Options:
       --since <DUR_OR_TS>  Lower time bound: a relative window (`30m`, `2h`, `1d`), a date (`2026-07-01`), or an RFC3339 timestamp
       --until <DUR_OR_TS>  Upper time bound: same forms as `--since` (a relative value means that long ago). Pair with `--since` for a bounded window
       --method <METHOD>    Match the HTTP method (case-insensitive), e.g. `GET`
-      --status <STATUS>    Match the status: exact (`200`), class (`5xx`), or list (`4xx,5xx`)
+      --status <STATUS>    Match the status: exact (`200`), class (`5xx`), list (`4xx,5xx`), comparison (`>=400`), or a Drive-mutation status such as `blocked` (exact, case-insensitive; a comma list is accepted). Same values as `status:` in `--query`. A Drive-mutation status that no scanned record has draws a warning on stderr (a likely typo); the exit code is unchanged
       --service <NAME>     Match the service tag, e.g. `jira`, `datadog`, `browser-bridge`
       --command <PATH>     Match the resolved command path prefix, e.g. `"jira read"`
       --url <SUBSTR>       Match a substring of the request URL
       --grep <REGEX>       Match a regular expression against the raw JSON line
       --fuzzy <TOKEN>      Require a fuzzy token (substring of the raw line); repeatable, AND-ed
-      --query <EXPR>       A query expression (AND/OR/NOT, `field:value`, bare tokens); repeatable, AND-ed together
+      --query <EXPR>       A query expression (AND/OR/NOT, `field:value`, bare tokens); repeatable, AND-ed together. A field that is not built in is looked up in the record's context, and a warning names it if no record has it. Quote a word to search for it as text, e.g. `--query '"not"'`
       --id <ID>            Match this record `id` or `invocation_id` (pulls a run and its requests)
   -o, --output <OUTPUT>    Output format [default: oneline] [possible values: oneline, json, full]
   -n, --limit <N>          Show at most N (most recent) matching records
