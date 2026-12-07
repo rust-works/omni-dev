@@ -318,6 +318,26 @@ fn warn_settings_fallback(dedup: &LoadWarnDedup, message: &str) {
     }
 }
 
+/// What is wrong with a settings file's contents, and where, without quoting
+/// any of them: the file holds credentials, and serde_json's type errors
+/// repeat the offending value (issue #2281).
+fn describe_parse_error(error: &serde_json::Error) -> String {
+    use serde_json::error::Category;
+    match error.classify() {
+        // serde_json's texts for these are fixed.
+        Category::Syntax | Category::Eof => error.to_string(),
+        // Only the leading words are matched, and none of the text is kept.
+        Category::Data | Category::Io => {
+            let message = error.to_string();
+            let kind = ["invalid type", "invalid value", "duplicate field"]
+                .into_iter()
+                .find(|kind| message.starts_with(kind))
+                .unwrap_or("unexpected data");
+            format!("{kind} at line {} column {}", error.line(), error.column())
+        }
+    }
+}
+
 /// Whether `key` is a registered secret, so it has a `_FILE` companion.
 fn is_secret_env_var(key: &str) -> bool {
     secret_env::SECRET_ENV_VARS.contains(&key)
@@ -407,6 +427,12 @@ impl Settings {
     }
 
     /// Loads settings from a specific path.
+    ///
+    /// # Errors
+    ///
+    /// When the file exists but cannot be read or parsed. The error names the
+    /// file and where the problem is, never any of its contents, which hold
+    /// credentials.
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
 
@@ -420,6 +446,7 @@ impl Settings {
             .with_context(|| format!("Failed to read settings file: {}", path.display()))?;
 
         serde_json::from_str::<Self>(&content)
+            .map_err(|e| anyhow::Error::msg(describe_parse_error(&e)))
             .with_context(|| format!("Failed to parse settings file: {}", path.display()))
     }
 
@@ -772,6 +799,7 @@ fn read_or_default_settings(path: &Path) -> Result<serde_json::Value> {
         let content = fs::read_to_string(path)
             .with_context(|| format!("Failed to read {}", path.display()))?;
         serde_json::from_str(&content)
+            .map_err(|e| anyhow::Error::msg(describe_parse_error(&e)))
             .with_context(|| format!("Failed to parse {}", path.display()))
     } else {
         Ok(serde_json::json!({}))
@@ -1094,6 +1122,137 @@ mod tests {
         assert_eq!(logs.matches("broken A").count(), 1, "{logs}");
         assert_eq!(logs.matches("broken B").count(), 1, "{logs}");
         assert!(logs.contains("falling back to default settings"), "{logs}");
+    }
+
+    /// Issue #2281: the file holds credentials, so a parse error says what kind
+    /// of mistake is where, and quotes none of the file.
+    #[test]
+    fn a_parse_error_names_the_position_without_quoting_the_file() {
+        let (_tmp, path) = temp_settings_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for (contents, expected) in [
+            (r#"{ "env": "sekrit" }"#, "invalid type at line 1 column 17"),
+            (
+                r#"{ "env": { "ATLASSIAN_API_TOKEN": 8675309 } }"#,
+                "invalid type at line 1 column 41",
+            ),
+            (
+                r#"{ "env": { "ATLASSIAN_API_TOKEN": true } }"#,
+                "invalid type at line 1 column 38",
+            ),
+            (
+                r#"{ "profiles": { "work": "SECRET-MISPLACED-TOKEN" } }"#,
+                "invalid type at line 1 column 48",
+            ),
+            (
+                r#"{ "daemon": "sekrit" }"#,
+                "invalid type at line 1 column 20",
+            ),
+            (r#""sekrit""#, "invalid type at line 1 column 8"),
+            (
+                r#"{ "mcp": { "max_response_bytes": -8675309 } }"#,
+                "invalid value at line 1 column ",
+            ),
+            (
+                // A value that imitates the rest of serde's message.
+                r#"{ "env": "sekrit, expected a map at line 9 column 9" }"#,
+                "invalid type at line 1 column ",
+            ),
+            (
+                r#"{ "env": {}, "env": { "A": "sekrit" } }"#,
+                "duplicate field at line 1 column ",
+            ),
+            (
+                r#"{ "env": { "A": "sekrit" "B": "" } }"#,
+                "expected `,` or `}` at line 1 column 26",
+            ),
+            (
+                r#"{ "env": { "A": "sekrit"#,
+                "EOF while parsing a string at line 1 column 23",
+            ),
+        ] {
+            fs::write(&path, contents).unwrap();
+            let err = Settings::load_from_path(&path).unwrap_err();
+            let message = format!("{err:#}");
+            let debug = format!("{err:?}");
+            let prefix = format!("Failed to parse settings file: {}: ", path.display());
+            let detail = message
+                .strip_prefix(&prefix)
+                .unwrap_or_else(|| panic!("no path in {message}"));
+            assert!(detail.starts_with(expected), "{contents}: {detail}");
+            for rendered in [&message, &debug] {
+                assert!(
+                    !rendered.contains("sekrit")
+                        && !rendered.contains("SECRET-MISPLACED-TOKEN")
+                        && !rendered.contains("8675309")
+                        && !rendered.contains("at line 9"),
+                    "{contents}: {rendered}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn describe_parse_error_redacts_unrecognised_data_and_io_errors() {
+        let custom: serde_json::Error =
+            serde::de::Error::custom("unknown field `SECRET-KEY`, expected `env`");
+        let described = describe_parse_error(&custom);
+        assert_eq!(described, "unexpected data at line 0 column 0");
+        assert!(!described.contains("SECRET-KEY"));
+
+        let io_err = serde_json::Error::io(std::io::Error::other("SECRET-IO-DETAIL"));
+        let described = describe_parse_error(&io_err);
+        assert_eq!(described, "unexpected data at line 0 column 0");
+        assert!(!described.contains("SECRET-IO-DETAIL"));
+    }
+
+    #[test]
+    fn load_or_warn_default_redacts_mistyped_values_from_warning() {
+        let guard = HomeGuard::take();
+        let settings_dir = guard.dir.path().join(".omni-dev");
+        fs::create_dir_all(&settings_dir).unwrap();
+        fs::write(
+            settings_dir.join("settings.json"),
+            r#"{"profiles": {"work": "SECRET-MISPLACED-TOKEN"}}"#,
+        )
+        .unwrap();
+
+        let logs = crate::test_support::capture_at(tracing::Level::WARN, || {
+            let settings = Settings::load_or_warn_default();
+            assert!(settings.profiles.is_empty());
+        });
+        assert!(logs.contains("settings.json"), "{logs}");
+        assert!(logs.contains("invalid type at line 1 column "), "{logs}");
+        assert!(!logs.contains("SECRET-MISPLACED-TOKEN"), "{logs}");
+    }
+
+    #[test]
+    fn read_or_default_settings_parse_error_never_quotes_file_contents() {
+        let (_tmp, path) = temp_settings_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for (contents, expected) in [
+            (
+                r#"{ "env": { "A": "SECRET-MISPLACED-TOKEN" "B": "" } }"#,
+                "expected `,` or `}` at line 1 column 42",
+            ),
+            (
+                r#"{ "env": { "A": "SECRET-MISPLACED-TOKEN"#,
+                "EOF while parsing a string at line 1 column 39",
+            ),
+        ] {
+            fs::write(&path, contents).unwrap();
+            let err = read_or_default_settings(&path).unwrap_err();
+            let message = format!("{err:#}");
+            let debug = format!("{err:?}");
+            let prefix = format!("Failed to parse {}: ", path.display());
+            let detail = message
+                .strip_prefix(&prefix)
+                .unwrap_or_else(|| panic!("no path in {message}"));
+            assert_eq!(detail, expected, "{contents}: {detail}");
+            for rendered in [&message, &debug] {
+                assert!(!rendered.contains("SECRET-MISPLACED-TOKEN"), "{rendered}");
+            }
+        }
     }
 
     #[test]
