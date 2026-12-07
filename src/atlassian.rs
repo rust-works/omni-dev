@@ -25,6 +25,7 @@ pub mod directive;
 pub mod document;
 pub mod error;
 pub mod inline_comment;
+pub mod instance_url;
 pub mod jira_api;
 pub mod jira_types;
 pub mod transition_fields;

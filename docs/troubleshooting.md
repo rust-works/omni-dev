@@ -668,6 +668,25 @@ API tokens are issued at <https://id.atlassian.com/manage-profile/security/api-t
 Note: Atlassian API tokens are scoped to the email account and the instance
 URL — copy them carefully and avoid trailing whitespace.
 
+### Error: Instance URL refused
+
+```text
+Error: Instance URL `example.atlassian.net` does not start with https://; use `https://example.atlassian.net`
+Error: Instance URL `https://example.atlassian.net/jira/software/projects/PROJ` has a path (`/jira/software/projects/PROJ`), but Atlassian Cloud sites have none; use `https://example.atlassian.net`
+Error: Instance URL `http://jira.example.com` uses http://, which would send your credentials unencrypted; use https://, or set OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1 for a site on a trusted private network
+```
+
+**Cause**: The URL from `atlassian auth login`, `ATLASSIAN_INSTANCE_URL`,
+`--instance`, or `OMNI_DEV_ATLASSIAN_INSTANCE` is missing a scheme, includes a
+path on an Atlassian Cloud site, has a query string / fragment / userinfo, or
+uses plain `http://`.
+
+**Solution**: Write the URL the message suggests by running
+`omni-dev atlassian auth login` again or updating the variable. A plain-HTTP
+Server or Data Center site on a trusted private network requires
+`OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1`; Atlassian Cloud is never used over
+`http://`. See [Instance URL validation](user-guide.md#instance-url-validation).
+
 ### Error: `404 Not Found` on a known JIRA key or Confluence page
 
 Almost always one of:

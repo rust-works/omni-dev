@@ -53,6 +53,11 @@ impl LoginCommand {
     pub fn execute(self) -> Result<()> {
         println!("Configure Atlassian credentials\n");
         let instance_url = prompt("Instance URL (e.g., https://myorg.atlassian.net): ")?;
+        let path = Settings::get_settings_path()?;
+        let profile = active_profile_from(&SystemEnv);
+        // Refuse a bad URL before asking for the token.
+        let instance_url =
+            auth::check_instance_url_to_save(&path, profile.as_deref(), &instance_url)?;
         let credentials = match self.auth_mode {
             AuthMode::Basic => AtlassianAuth::Basic {
                 email: prompt("Email: ")?,
@@ -62,8 +67,6 @@ impl LoginCommand {
                 token: prompt_line("Personal Access Token: ")?.into(),
             },
         };
-        let path = Settings::get_settings_path()?;
-        let profile = active_profile_from(&SystemEnv);
         check_login_sources(&path, profile.as_deref(), &credentials, &SystemEnv)?;
         save_login_to(&path, profile.as_deref(), &instance_url, credentials)
     }
@@ -99,7 +102,7 @@ fn save_login_to(
     auth: AtlassianAuth,
 ) -> Result<()> {
     let credentials = AtlassianCredentials {
-        instance_url: instance_url.to_string(),
+        instance_url: auth::check_instance_url_to_save(settings_path, profile, instance_url)?,
         auth,
     };
     auth::save_credentials_to(settings_path, profile, &credentials)?;
@@ -107,7 +110,7 @@ fn save_login_to(
         "\nCredentials saved to ~/.omni-dev/settings.json{}",
         profile_suffix(profile)
     );
-    println!("  Instance: {instance_url}");
+    println!("  Instance: {}", credentials.instance_url);
     println!("  Authentication: {:?}", credentials.auth.mode());
     if let AtlassianAuth::Basic { email, .. } = &credentials.auth {
         println!("  Email: {email}");
@@ -295,6 +298,46 @@ mod tests {
         let (_dir, path) = temp_settings();
         let err = save_login_to(&path, None, "", basic_auth("me@test.com", "tok")).unwrap_err();
         assert!(err.to_string().contains("Instance URL"));
+    }
+
+    #[test]
+    fn run_login_rejects_an_invalid_instance_url_before_saving() {
+        let (_dir, path) = temp_settings();
+        for (url, expected) in [
+            (
+                "example.atlassian.net",
+                "use `https://example.atlassian.net`",
+            ),
+            (
+                "https://example.atlassian.net/jira/software/projects/PROJ/boards/1",
+                "Atlassian Cloud sites have none",
+            ),
+            ("http://example.atlassian.net", "unencrypted"),
+        ] {
+            let err = save_login_to(&path, None, url, basic_auth("me@test.com", "tok"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(expected), "{url}: {err}");
+        }
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn run_login_saves_the_trimmed_instance_url() {
+        let (_dir, path) = temp_settings();
+        save_login_to(
+            &path,
+            None,
+            "https://org.atlassian.net/",
+            basic_auth("me@test.com", "tok"),
+        )
+        .unwrap();
+        let val: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            val["env"]["ATLASSIAN_INSTANCE_URL"],
+            "https://org.atlassian.net"
+        );
     }
 
     #[test]

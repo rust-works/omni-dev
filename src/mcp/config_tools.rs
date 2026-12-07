@@ -45,8 +45,11 @@ impl OmniDevServer {
     #[tool(
         description = "Report which Atlassian credential scopes have credentials configured. \
                        Returns credential presence flags, auth_mode (basic or bearer), and configuration_state only — NEVER includes the email, API \
-                       token, PAT, or any other secret. The instance URL (non-secret) is returned \
-                       verbatim. Checks local configuration only; it does NOT call the Atlassian \
+                       token, PAT, or any other secret. The instance URL (non-secret) is the one \
+                       requests go to; instance_url_error, when present, says why that URL would \
+                       be refused (no scheme, a path on a Cloud site, or http://); \
+                       configuration_state reports presence only and does not reflect it. Checks \
+                       local configuration only; it does NOT call the Atlassian \
                        API, read secret files, or run credential helpers to validate the credentials (unlike `omni-dev atlassian auth status`, \
                        which signs in and prints the authenticated user). Takes no arguments. \
                        Read-only. Output is YAML."
@@ -105,5 +108,27 @@ mod tests {
             assert!(text.contains(expected));
             assert!(!text.contains("never-return"));
         }
+    }
+
+    #[test]
+    fn auth_status_reports_instance_url_error_in_yaml() {
+        use crate::atlassian::auth::{status_from, ATLASSIAN_INSTANCE_URL, ATLASSIAN_PAT};
+        use crate::test_support::env::MapEnv;
+
+        let bad_env = MapEnv::new()
+            .with(ATLASSIAN_INSTANCE_URL, "http://jira.internal")
+            .with(ATLASSIAN_PAT, "never-return-pat");
+        let bad_text =
+            serde_json::to_string(&auth_status_result(&status_from(&bad_env)).unwrap()).unwrap();
+        assert!(bad_text.contains("instance_url_error"), "{bad_text}");
+        assert!(bad_text.contains("unencrypted"), "{bad_text}");
+        assert!(!bad_text.contains("never-return-pat"), "{bad_text}");
+
+        let ok_env = MapEnv::new()
+            .with(ATLASSIAN_INSTANCE_URL, "https://self.example")
+            .with(ATLASSIAN_PAT, "never-return-pat");
+        let ok_text =
+            serde_json::to_string(&auth_status_result(&status_from(&ok_env)).unwrap()).unwrap();
+        assert!(!ok_text.contains("instance_url_error"), "{ok_text}");
     }
 }
