@@ -129,6 +129,40 @@ jobs:
     - name: Build binaries (release, mcp)
       run: cargo build --release --features mcp --bin omni-dev --bin omni-dev-mcp
 
+  macos-build:
+    name: macOS Build
+    needs: gate
+    if: needs.gate.outputs.code == 'true'
+    runs-on: macos-latest
+    # Compiles and lints macOS-only code (`launchd.rs`, Accessibility FFI in
+    # `ax.rs`, `pid_liveness.rs`) and the `menu-bar` tray feature (`tray.rs`,
+    # `tao`, `tray-icon`) on every code PR rather than only at release time or
+    # never (#2263).
+    #
+    # Gate / path filter: reuses `needs.gate.outputs.code` (instead of a
+    # narrower daemon-only filter) so Dependabot `Cargo.lock`-only bumps to
+    # `tao`/`tray-icon`/`objc2-*` and macOS code outside `src/daemon/**` are
+    # always covered while docs-only and skills-only PRs still skip it.
+    #
+    # Required status check: starts non-required (matching this job-level `if`
+    # skip pattern, like `Windows Build`). Branch protection / merge-queue
+    # rulesets are configured on GitHub, not here — promote `macOS Build` to
+    # required once proven stable on hosted macOS runners.
+    steps:
+    - uses: actions/checkout@v7
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy
+    - uses: Swatinem/rust-cache@v2
+    - name: Run clippy (menu-bar)
+      run: cargo clippy --all-targets --features menu-bar -- -D warnings
+    - name: Run macOS unit tests (menu-bar)
+      # Links the test binary against macOS frameworks/FFI (`ApplicationServices`,
+      # `CoreFoundation`, `launch_activate_socket`) and exercises the headless
+      # macOS unit tests (launchd, Accessibility FFI smoke test, ps/pid_liveness)
+      # without re-running the 8k+ platform-independent tests covered on Linux.
+      run: 'cargo test --lib --features menu-bar -- daemon:: sessions::pid_liveness'
+
   fmt:
     name: Rustfmt
     needs: gate
