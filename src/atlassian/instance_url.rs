@@ -41,24 +41,21 @@ pub(crate) fn allow_insecure_http(env: &impl EnvSource) -> bool {
 ///   `allow_insecure_http` is set. A loopback host (`localhost`, `127.0.0.0/8`,
 ///   `::1`) may use `http://`: the request does not leave the machine.
 pub fn validate_instance_url(raw: &str, allow_insecure_http: bool) -> Result<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    // Messages echo the URL without its query or fragment, which may carry
-    // a secret (`?access_token=...`), since errors reach the request log.
-    let shown = trimmed
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('/');
-    if trimmed.is_empty() {
+    let raw_trimmed = raw.trim();
+    if raw_trimmed.is_empty() {
         bail!("Instance URL is required, e.g. https://example.atlassian.net");
     }
     // Checked before anything echoes the URL, so a password is never printed.
-    if has_user_info(trimmed) {
+    if has_user_info(raw_trimmed) {
         bail!(
             "Instance URL must not contain a user name or password; \
              configure them as credentials instead"
         );
     }
+    let trimmed = trim_trailing_slashes(raw_trimmed);
+    // Messages echo the URL without its query or fragment, which may carry
+    // a secret (`?access_token=...`), since errors reach the request log.
+    let shown = display_url(trimmed);
     if !trimmed.contains("://") {
         bail!(
             "Instance URL `{shown}` does not start with https://; use \
@@ -68,6 +65,12 @@ pub fn validate_instance_url(raw: &str, allow_insecure_http: bool) -> Result<Str
     }
     let url = Url::parse(trimmed)
         .map_err(|e| anyhow::anyhow!("Instance URL `{shown}` is invalid: {e}"))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        bail!(
+            "Instance URL must not contain a user name or password; \
+             configure them as credentials instead"
+        );
+    }
     let Some(host) = url.host() else {
         bail!("Instance URL `{shown}` has no host");
     };
@@ -78,14 +81,15 @@ pub fn validate_instance_url(raw: &str, allow_insecure_http: bool) -> Result<Str
              (found `{scheme}://`)"
         );
     }
+    let cloud = is_cloud_host(&host);
     if url.query().is_some() || url.fragment().is_some() {
+        let suggested_scheme = if cloud { "https" } else { scheme };
         bail!(
             "Instance URL `{shown}` has a query string or fragment; \
              use the site address only, e.g. `{}`",
-            site_root(&url, scheme)
+            site_root(&url, suggested_scheme)
         );
     }
-    let cloud = is_cloud_host(&host);
     if cloud && !matches!(url.path(), "" | "/") {
         bail!(
             "Instance URL `{shown}` has a path (`{}`), but Atlassian \
@@ -113,6 +117,41 @@ pub fn validate_instance_url(raw: &str, allow_insecure_http: bool) -> Result<Str
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
 
+/// Sanitizes a raw instance URL for display in status reports: returns `None`
+/// when the URL contains embedded userinfo (so a password is never printed),
+/// and strips any query string or fragment (which may carry tokens) and
+/// redundant trailing slashes.
+pub(crate) fn sanitize_instance_url_for_display(raw: &str) -> Option<String> {
+    let raw_trimmed = raw.trim();
+    if raw_trimmed.is_empty() || has_user_info(raw_trimmed) {
+        return None;
+    }
+    let shown = display_url(raw_trimmed);
+    if shown.is_empty() {
+        None
+    } else {
+        Some(shown.to_string())
+    }
+}
+
+/// Strips trailing `/` characters without eating the `://` of a degenerate
+/// scheme-only input such as `"https://"`.
+fn trim_trailing_slashes(s: &str) -> &str {
+    let stripped = s.trim_end_matches('/');
+    if s.contains("://") && !stripped.contains("://") {
+        s
+    } else {
+        stripped
+    }
+}
+
+/// `s` without any query string or fragment (which may carry a secret) and
+/// without redundant trailing slashes.
+fn display_url(s: &str) -> &str {
+    let before_qf = s.trim().split(['?', '#']).next().unwrap_or_default();
+    trim_trailing_slashes(before_qf)
+}
+
 /// `s` without a leading `http`/`https` scheme that lacks its `://`, as in
 /// `https:/host` or `https//host`; otherwise `s` itself.
 fn without_malformed_scheme(s: &str) -> &str {
@@ -120,19 +159,23 @@ fn without_malformed_scheme(s: &str) -> &str {
     for scheme in ["https", "http"] {
         if lower.starts_with(scheme) {
             let rest = &s[scheme.len()..];
-            if rest.starts_with([':', '/']) {
-                return rest.trim_start_matches(':').trim_start_matches('/');
+            if rest.starts_with([':', '/', '\\']) {
+                return rest.trim_start_matches(':').trim_start_matches(['/', '\\']);
             }
         }
     }
     s
 }
 
-/// Whether the authority of `s` (after any `scheme://`, up to the first `/`,
-/// `?` or `#`) has a `user[:password]@` part.
+/// Whether the authority of `s` (after any `scheme://` and extra leading `/`
+/// or `\` that WHATWG URL parsing ignores, or after a malformed scheme, up to
+/// the first `/`, `\`, `?` or `#`) has a `user[:password]@` part.
 fn has_user_info(s: &str) -> bool {
-    let rest = s.split_once("://").map_or(s, |(_, rest)| rest);
-    rest.split(['/', '?', '#'])
+    let rest = match s.split_once("://") {
+        Some((_, after)) => after.trim_start_matches(['/', '\\']),
+        None => without_malformed_scheme(s).trim_start_matches(['/', '\\']),
+    };
+    rest.split(['/', '\\', '?', '#'])
         .next()
         .is_some_and(|authority| authority.contains('@'))
 }
@@ -236,20 +279,30 @@ mod tests {
         assert!(err("ftp://example.com", false).contains("must start with https://"));
         assert!(err("https://:443", false).contains("is invalid"));
         assert!(err("file:///etc/passwd", false).contains("has no host"));
+        // Degenerate scheme-only inputs must report empty host, not `use https://`.
+        for raw in ["https://", "https:///", "http://"] {
+            let msg = err(raw, false);
+            assert!(msg.contains("empty host"), "{raw}: {msg}");
+            assert!(!msg.contains("use `https://`"), "{raw}: {msg}");
+        }
     }
 
     #[test]
     fn refuses_user_info_without_echoing_it() {
-        let msg = err("https://me:hunter2@example.atlassian.net", false);
-        assert!(msg.contains("user name or password"), "{msg}");
-        assert!(!msg.contains("hunter2"), "{msg}");
+        for raw in [
+            "https://me:hunter2@example.atlassian.net",
+            "https:///user:hunter2@example.atlassian.net",
+            "http:///user:hunter2@example.atlassian.net",
+            r"https://\user:hunter2@example.atlassian.net",
+            r"https:\\user:hunter2@example.atlassian.net",
+            "https:/user:hunter2@example.atlassian.net",
+            "me:hunter2@example.atlassian.net",
+        ] {
+            let msg = err(raw, false);
+            assert!(msg.contains("user name or password"), "{raw}: {msg}");
+            assert!(!msg.contains("hunter2"), "{raw}: {msg}");
+        }
         assert!(err("https://me@jira.example.com", false).contains("user name"));
-        // Even without a scheme, which would otherwise be echoed.
-        let msg = err("me:hunter2@example.atlassian.net", false);
-        assert!(
-            msg.contains("user name") && !msg.contains("hunter2"),
-            "{msg}"
-        );
         // An `@` in the path is not user info.
         assert_eq!(
             ok("https://jira.example.com/@team"),
@@ -265,6 +318,10 @@ mod tests {
         );
         assert!(msg.contains("query string or fragment"), "{msg}");
         assert!(!msg.contains("focusedCommentId"), "{msg}");
+        assert!(msg.contains("`https://example.atlassian.net`"), "{msg}");
+        // An http:// Cloud URL with a query/fragment still suggests https://.
+        let msg = err("http://example.atlassian.net/browse/PROJ-1?x=1", true);
+        assert!(msg.contains("query string or fragment"), "{msg}");
         assert!(msg.contains("`https://example.atlassian.net`"), "{msg}");
         assert!(err("https://jira.example.com/jira#top", false).contains("fragment"));
     }
