@@ -9738,3 +9738,41 @@ mod pat_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod request_log_tests {
+    use super::*;
+    use crate::request_log::{test_sink, RequestLogContext, CTX};
+
+    /// A request that cannot be sent leaves an `http` record whose error,
+    /// reqwest's own text naming the request URL, has the URL's secret query
+    /// value redacted, as its `url` does (#2280).
+    #[tokio::test]
+    async fn a_send_error_is_recorded_with_its_url_redacted() {
+        // Port 0 can never be connected to, so the request is never sent, with
+        // no race for a freed port another test could bind meanwhile.
+        let instance = "http://127.0.0.1:0";
+        let client = AtlassianClient::new(instance, "user@test.com", "secret").unwrap();
+        let url = format!("{instance}/rest/api/3/myself?access_token=s3cret");
+        let ctx = RequestLogContext::cli();
+        let id = ctx.invocation_id.clone();
+
+        let error = CTX.scope(ctx, client.get_json(&url)).await.unwrap_err();
+
+        assert!(format!("{error:#}").contains("s3cret"), "{error:#}");
+        let records = test_sink::records_for(&id);
+        assert_eq!(records.len(), 1, "{records:?}");
+        let record = &records[0];
+        assert_eq!(record.status_code, None);
+        let redacted = format!("{instance}/rest/api/3/myself?access_token=REDACTED");
+        assert_eq!(record.url.as_deref(), Some(redacted.as_str()));
+        let logged = record.error.as_deref().unwrap();
+        assert!(
+            logged.starts_with(&format!("error sending request for url ({redacted})")),
+            "{logged}"
+        );
+        let line = serde_json::to_string(record).unwrap();
+        assert!(!line.contains("s3cret"), "{line}");
+    }
+}

@@ -17,8 +17,15 @@
 //! - **No secrets.** Auth headers/tokens are never written; only a non-secret
 //!   `auth_principal` identity is kept. Headers are redacted centrally
 //!   ([`redact_headers`]), secret-bearing URL query/fragment parameter values
-//!   are redacted (`redact_url`) before writing, and request/response bodies
-//!   are opt-in via `OMNI_DEV_LOG_BODIES=1`.
+//!   (`&`- or `;`-separated, also inside a nested URL, raw or percent-encoded)
+//!   and userinfo passwords are redacted (`redact_url`) before writing, in a
+//!   URL field, argv, environment snapshot, and in any URL an error's text
+//!   names (`redact_urls_in_text`), and request/response bodies are opt-in via
+//!   `OMNI_DEV_LOG_BODIES=1`.
+//! - **Never touches the real log from unit tests.** Under `cfg(test)`
+//!   [`record`] keeps records in the in-memory `test_sink`, only writing to
+//!   disk when a test explicitly redirects `OMNI_DEV_LOG_FILE` outside a
+//!   task-local [`CTX`] scope.
 //! - **Forward compatible.** A single [`LogRecord`] is used for both writing
 //!   and reading: every field is `#[serde(default)]`, and every optional field
 //!   is `skip_serializing_if`, so a newer reader never chokes on an older line
@@ -633,14 +640,66 @@ fn default_audit_file_path() -> Option<PathBuf> {
     )
 }
 
+/// In-memory sink capturing every record written through [`record`] under
+/// `cfg(test)`, keyed by `invocation_id` so concurrent tests observe only
+/// their own scoped [`CTX`] records without touching disk.
+#[cfg(test)]
+pub(crate) mod test_sink {
+    use std::sync::Mutex;
+
+    use super::LogRecord;
+
+    static RECORDS: Mutex<Vec<LogRecord>> = Mutex::new(Vec::new());
+
+    /// Appends `entry` to the in-memory sink.
+    pub(crate) fn push(entry: &LogRecord) {
+        if let Ok(mut guard) = RECORDS.lock() {
+            guard.push(entry.clone());
+        }
+    }
+
+    /// Returns every record captured with `invocation_id`, in arrival order.
+    pub(crate) fn records_for(invocation_id: &str) -> Vec<LogRecord> {
+        RECORDS
+            .lock()
+            .map(|guard| {
+                guard
+                    .iter()
+                    .filter(|r| r.invocation_id == invocation_id)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 /// Appends one record. Best effort: every error is swallowed (logged at
 /// `tracing::debug`) so logging can never affect the caller's exit code.
+#[cfg(not(test))]
 pub fn record(entry: &LogRecord) {
     if disabled() {
         return;
     }
     if let Err(e) = try_record(entry) {
         tracing::debug!("request_log: failed to append record: {e}");
+    }
+}
+
+/// Test-build variant of [`record`]: records into [`test_sink`] instead of
+/// touching the machine's real `log.jsonl`.
+///
+/// Writes to disk only when a test outside a task-local [`CTX`] scope
+/// explicitly redirects `OMNI_DEV_LOG_FILE`.
+#[cfg(test)]
+pub fn record(entry: &LogRecord) {
+    test_sink::push(entry);
+    if CTX.try_with(|_| ()).is_err()
+        && non_empty_var(&SystemEnv, "OMNI_DEV_LOG_FILE").is_some()
+        && !disabled()
+    {
+        if let Err(e) = try_record(entry) {
+            tracing::debug!("request_log: failed to append record: {e}");
+        }
     }
 }
 
@@ -1153,6 +1212,16 @@ pub struct InvocationOutcome {
 
 /// Appends one `kind: "invocation"` record from the active context.
 pub fn record_invocation(outcome: InvocationOutcome) {
+    record_invocation_with(outcome, std::env::vars());
+}
+
+/// [`record_invocation`] with the environment to snapshot passed in as
+/// `vars`, so a test can supply `OMNI_DEV_*` variables without changing the
+/// process's own.
+fn record_invocation_with(
+    outcome: InvocationOutcome,
+    vars: impl Iterator<Item = (String, String)>,
+) {
     let ctx = current_context();
     let mut rec = LogRecord::new(RecordKind::Invocation, ctx.invocation_id);
     rec.source = Some(ctx.source);
@@ -1160,9 +1229,9 @@ pub fn record_invocation(outcome: InvocationOutcome) {
     rec.command = outcome.command;
     rec.command_line = scrub_argv(&outcome.command_line);
     rec.exit_code = Some(outcome.exit_code);
-    rec.error = outcome.error;
+    rec.error = outcome.error.as_deref().map(redact_urls_in_text);
     rec.duration_ms = Some(outcome.duration.as_millis() as u64);
-    rec.env = whitelisted_env();
+    rec.env = scrub_env(vars);
     record(&rec);
 }
 
@@ -1209,7 +1278,7 @@ fn build_gh_record(outcome: GhOutcome, ctx: RequestLogContext) -> LogRecord {
     // or URL-query value is redacted regardless.
     rec.command_line = scrub_argv(&outcome.argv);
     rec.exit_code = outcome.exit_code;
-    rec.error = outcome.error;
+    rec.error = outcome.error.as_deref().map(redact_urls_in_text);
     rec.duration_ms = Some(outcome.duration.as_millis() as u64);
     rec
 }
@@ -1258,7 +1327,7 @@ fn build_worktree_record(outcome: WorktreeOutcome, ctx: RequestLogContext) -> Lo
     rec.command = vec!["git".to_string(), "worktree".to_string(), outcome.verb];
     rec.command_line = scrub_argv(&outcome.argv);
     rec.exit_code = outcome.exit_code;
-    rec.error = outcome.error;
+    rec.error = outcome.error.as_deref().map(redact_urls_in_text);
     rec.duration_ms = Some(outcome.duration.as_millis() as u64);
     rec.context = outcome.context;
     rec
@@ -1346,8 +1415,9 @@ pub fn record_http_result(
 ///
 /// Headers and bodies are dropped unless their opt-in env var is set, headers
 /// are always redacted, and URL query/fragment values under secret-looking
-/// keys are replaced with `REDACTED` (`redact_url`) — so no secret can be
-/// written here under any caller.
+/// keys and userinfo passwords are replaced with `REDACTED`, in `url`
+/// (`redact_url`) and in any URL `error` names (`redact_urls_in_text`) — so no
+/// secret can be written here under any caller.
 #[allow(clippy::too_many_arguments)]
 pub fn record_http_with(
     service: &str,
@@ -1358,6 +1428,7 @@ pub fn record_http_with(
     error: Option<&str>,
     extra: HttpExtra,
 ) {
+    #[cfg(not(test))]
     if disabled() {
         return;
     }
@@ -1370,7 +1441,7 @@ pub fn record_http_with(
     rec.url = Some(redact_url(url));
     rec.status_code = status;
     rec.elapsed_ms = Some(started.elapsed().as_millis() as u64);
-    rec.error = error.map(str::to_string);
+    rec.error = error.map(redact_urls_in_text);
     rec.via_daemon = extra.via_daemon;
     rec.daemon_session_id = extra.daemon_session_id;
     rec.auth_principal = extra.auth_principal;
@@ -1571,52 +1642,235 @@ fn sensitive_query_key(key: &str) -> bool {
             .any(|prefix| key.starts_with(prefix))
 }
 
-/// Rewrites one `&`-separated pair list, replacing the values of
-/// secret-bearing keys with `REDACTED` and passing every other segment
-/// through byte-verbatim.
-fn redact_pairs(pairs: &str) -> String {
-    pairs
-        .split('&')
-        .map(|segment| match segment.split_once('=') {
-            Some((raw_key, _)) => {
-                // Decode only the key (handles `access%5Ftoken` and `+`); the
-                // raw key text is preserved in the output.
-                let sensitive = url::form_urlencoded::parse(raw_key.as_bytes())
-                    .next()
-                    .is_some_and(|(key, _)| sensitive_query_key(&key));
-                if sensitive {
-                    format!("{raw_key}=REDACTED")
-                } else {
-                    segment.to_string()
-                }
-            }
-            // A bare key (no `=`) carries no value to leak.
-            None => segment.to_string(),
+/// Returns whether a raw (still percent-encoded) query/fragment key looks
+/// secret-bearing.
+///
+/// Decodes only the key (handles `access%5Ftoken` and `+`). A key that holds a
+/// `?` or `#` is matched by its last part too: in free text the URL can start
+/// after one (`mean?https://h/p?sig=…`), which leaves the URL glued to the key
+/// (#2280).
+fn sensitive_raw_key(raw_key: &str) -> bool {
+    url::form_urlencoded::parse(raw_key.as_bytes())
+        .next()
+        .is_some_and(|(key, _)| {
+            let last = key.rsplit(['?', '#']).next().unwrap_or(&key);
+            sensitive_query_key(&key) || sensitive_query_key(last)
         })
-        .collect::<Vec<_>>()
-        .join("&")
+}
+
+/// How deep the URL redaction descends into parameter values. Stepping into a
+/// value is one level, and percent-decoding one is another, so this allows
+/// eight percent-encoded nestings. Past it, a value that could still hide a
+/// secret is redacted whole ([`redact_value`]), so a pathologically nested URL
+/// can neither exhaust the stack nor carry a secret through (#2280).
+const MAX_REDACT_DEPTH: usize = 16;
+
+/// Rewrites one `&`-separated pair list at nesting `depth`, replacing the
+/// values of secret-bearing keys with `REDACTED`, scrubbing the other values
+/// for nested URLs ([`redact_value`]), and passing everything else through
+/// byte-verbatim.
+fn redact_pairs(pairs: &str, depth: usize) -> String {
+    let mut out = String::with_capacity(pairs.len());
+    for (i, segment) in pairs.split('&').enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        redact_segment(segment, depth, &mut out);
+    }
+    out
+}
+
+/// Appends one `&` segment to `out`, walked as `;`-separated parameters
+/// (`a=1;token=s3cret`, #2280). A non-secret parameter keeps its key and has
+/// its value scrubbed by [`redact_value`]. The value of the first
+/// secret-bearing key is redacted to the end of the segment, so a `;` inside a
+/// secret (`token=a;b`) can never expose its tail.
+fn redact_segment(segment: &str, depth: usize, out: &mut String) {
+    for (i, param) in segment.split(';').enumerate() {
+        if i > 0 {
+            out.push(';');
+        }
+        match param.split_once('=') {
+            Some((raw_key, _)) if sensitive_raw_key(raw_key) => {
+                out.push_str(raw_key);
+                out.push_str("=REDACTED");
+                return;
+            }
+            Some((raw_key, value)) => {
+                out.push_str(raw_key);
+                out.push('=');
+                out.push_str(&redact_value(value, depth + 1));
+            }
+            // A bare parameter has no value, but may itself be an encoded
+            // URL (`/redirect?https%3A%2F%2F…`).
+            None => out.push_str(&redact_value(param, depth + 1)),
+        }
+    }
+}
+
+/// Scrubs a non-secret parameter value (or a bare parameter) at nesting
+/// `depth` for a URL nested in it, raw or percent-encoded (#2280), by
+/// [`redact_url_at`] one level down. A value with nothing to redact comes back
+/// byte-identical.
+fn redact_value(value: &str, depth: usize) -> String {
+    if depth > MAX_REDACT_DEPTH {
+        // Too deep to look inside: anything that could hold a query, an
+        // encoding or a userinfo password is dropped rather than kept unseen.
+        return if value.contains(['?', '#', '%', '@']) {
+            "REDACTED".to_string()
+        } else {
+            value.to_string()
+        };
+    }
+    redact_url_at(value, depth)
+}
+
+/// Scrubs text that may be percent-encoded: the part of a nested value before
+/// any raw `?` or `#`. Holding `%`, it is decoded and redacted one level
+/// deeper, as a URL (`https%3A%2F%2Fx%2Fcb%3Faccess_token%3D…`) or, with an
+/// `=` but no `?` or `#`, as a parameter list (`state=a%3D1%26token%3D…`). It
+/// is re-encoded only when that changed something; otherwise it comes back
+/// byte-identical, its spelling kept.
+fn redact_encoded(text: &str, depth: usize) -> String {
+    if text.contains('%') {
+        let decoded = percent_decode_form(text);
+        // A `%` that decodes to nothing new (`100%zz`) has nothing to unwrap.
+        if decoded != text {
+            let inner = if decoded.contains(['?', '#']) || !decoded.contains('=') {
+                redact_value(&decoded, depth + 1)
+            } else {
+                redact_pairs(&redact_userinfo(&decoded), depth + 1)
+            };
+            if inner != decoded {
+                return url::form_urlencoded::byte_serialize(inner.as_bytes()).collect();
+            }
+        }
+    }
+    text.to_string()
+}
+
+/// Decodes a query value by the form rules key matching also follows: `+` is a
+/// space, `%XX` a byte. Invalid UTF-8 is replaced, which only shows when the
+/// value is re-encoded after a redaction.
+fn percent_decode_form(value: &str) -> String {
+    percent_encoding::percent_decode_str(&value.replace('+', " "))
+        .decode_utf8_lossy()
+        .into_owned()
+}
+
+/// Replaces the password of every `scheme://user:password@host` the text holds
+/// with `REDACTED`, keeping the user name and host (#2280). Every `://` is
+/// checked, so a URL nested in a query value or glued to prose is covered too.
+/// See [`password_span`] for where a password lies.
+fn redact_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, after) = rest.split_at(at + "://".len());
+        out.push_str(head);
+        rest = match password_span(after) {
+            Some((colon, at)) => {
+                out.push_str(&after[..colon]);
+                out.push_str(":REDACTED");
+                &after[at..]
+            }
+            // Rescan from the authority, which may itself start a URL.
+            None => after,
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where a userinfo password lies in `after`, the text following a `://`: the
+/// index of the `:` before it and of the `@` after it. `None` when there is no
+/// non-empty password.
+///
+/// The authority runs to the next `/`, `?`, `#` or whitespace. When it holds
+/// an `@`, the userinfo is everything before its last `@` (so a password may
+/// hold a raw `@`), and the password follows the userinfo's first `:`. When
+/// it holds none, a password with a raw `/`, `?` or `#` in it
+/// (`user:pa#ss@host`) still ends at the next `@` in the same word, unless the
+/// `:` starts a port (only digits follow it) or the host is an IPv6 literal.
+fn password_span(after: &str) -> Option<(usize, usize)> {
+    let word = &after[..after.find(char::is_whitespace).unwrap_or(after.len())];
+    let end = word.find(['/', '?', '#']).unwrap_or(word.len());
+    let authority = &word[..end];
+    let (colon, at) = if let Some(at) = authority.rfind('@') {
+        (authority[..at].find(':')?, at)
+    } else {
+        let colon = authority.find(':')?;
+        if authority.starts_with('[') || authority[colon + 1..].bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        (colon, end + word[end..].find('@')?)
+    };
+    (colon + 1 < at).then_some((colon, at))
 }
 
 /// Redacts secret-bearing query and fragment parameter values in a URL,
 /// preserving scheme, host, path, and all parameter keys so `--url` substring
 /// filtering stays useful. Handles relative URLs (the browser bridge logs
 /// page-origin targets like `/api/foo?sig=…`), so this never requires the
-/// input to parse as an absolute [`url::Url`].
+/// input to parse as an absolute [`url::Url`]. Parameters may be separated by
+/// `&` or `;`, a URL nested in a parameter value (raw or percent-encoded) is
+/// redacted too, and so is a userinfo password (`https://user:REDACTED@host`,
+/// #2280).
 fn redact_url(url: &str) -> String {
+    redact_url_at(url, 0)
+}
+
+/// [`redact_url`] at nesting `depth` (see [`MAX_REDACT_DEPTH`]).
+fn redact_url_at(url: &str, depth: usize) -> String {
+    let url = redact_userinfo(url);
     let (rest, fragment) = url
         .split_once('#')
-        .map_or((url, None), |(rest, fragment)| (rest, Some(fragment)));
+        .map_or((url.as_str(), None), |(rest, fragment)| {
+            (rest, Some(fragment))
+        });
     let (prefix, query) = rest
         .split_once('?')
         .map_or((rest, None), |(prefix, query)| (prefix, Some(query)));
-    let mut out = prefix.to_string();
+    // Inside a value, the part before any raw `?` or `#` (all of a value with
+    // neither) may be percent-encoded. At the top level it is the logged URL's
+    // own scheme, host and path, kept as written so `--url` filtering works.
+    let mut out = if depth > 0 {
+        redact_encoded(prefix, depth)
+    } else {
+        prefix.to_string()
+    };
     if let Some(query) = query {
         out.push('?');
-        out.push_str(&redact_pairs(query));
+        out.push_str(&redact_pairs(query, depth));
     }
     if let Some(fragment) = fragment {
         out.push('#');
-        out.push_str(&redact_pairs(fragment));
+        out.push_str(&redact_pairs(fragment, depth));
+    }
+    out
+}
+
+/// Punctuation that can close a URL quoted in prose, as reqwest's
+/// `error sending request for url (…)` does. [`redact_urls_in_text`] keeps it
+/// out of the URL it redacts, so the text around the URL survives.
+const CLOSING_PUNCTUATION: &[char] = &[')', ']', '}', '>', '"', '\'', ',', '.', ':', ';'];
+
+/// Runs [`redact_url`] over every whitespace-separated word of free text, such
+/// as an error message, so a secret-bearing query or fragment value or
+/// userinfo password in a URL the text names is replaced with `REDACTED`
+/// (#2280). reqwest's send errors name the full request URL. Punctuation
+/// closing a word is set aside first and put back after, so
+/// `(https://h/p?token=x): cause` becomes
+/// `(https://h/p?token=REDACTED): cause`. Text with no secret-bearing
+/// parameter comes out byte-identical.
+fn redact_urls_in_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end_matches(char::is_whitespace);
+        let url = word.trim_end_matches(CLOSING_PUNCTUATION);
+        out.push_str(&redact_url(url));
+        out.push_str(&piece[url.len()..]);
     }
     out
 }
@@ -1679,13 +1933,18 @@ fn hostname() -> String {
 /// against any future secret-bearing `OMNI_DEV_*` var.
 const SECRETISH: &[&str] = &["TOKEN", "SECRET", "KEY", "PASSWORD", "PASSWD"];
 
-/// Snapshot of `OMNI_DEV_*` env vars, with secret-looking values redacted.
-fn whitelisted_env() -> BTreeMap<String, String> {
-    std::env::vars()
-        .filter(|(k, _)| k.starts_with("OMNI_DEV_"))
+/// Keeps the `OMNI_DEV_*` entries of `vars`, redacting the value of a
+/// secret-looking name outright and scrubbing any other value with
+/// [`redact_url`], the same scrub argv gets.
+fn scrub_env(vars: impl Iterator<Item = (String, String)>) -> BTreeMap<String, String> {
+    vars.filter(|(k, _)| k.starts_with("OMNI_DEV_"))
         .map(|(k, v)| {
             let secretish = SECRETISH.iter().any(|needle| k.contains(needle));
-            let value = if secretish { "REDACTED".to_string() } else { v };
+            let value = if secretish {
+                "REDACTED".to_string()
+            } else {
+                redact_url(&v)
+            };
             (k, value)
         })
         .collect()
@@ -2416,6 +2675,504 @@ mod tests {
     fn empty_query_is_unchanged() {
         assert_eq!(redact_url("https://h/p?"), "https://h/p?");
         assert_eq!(redact_url("https://h/p?#f"), "https://h/p?#f");
+    }
+
+    // --- #2280: URLs named in error text ---
+
+    #[test]
+    fn a_send_error_has_its_url_redacted_and_its_cause_kept() {
+        assert_eq!(
+            redact_urls_in_text(
+                "error sending request for url (https://h/p?a=1&token=s3cret): \
+                 client error (Connect): tcp connect error: Connection refused"
+            ),
+            "error sending request for url (https://h/p?a=1&token=REDACTED): \
+             client error (Connect): tcp connect error: Connection refused"
+        );
+    }
+
+    #[test]
+    fn every_url_in_a_text_is_redacted() {
+        assert_eq!(
+            redact_urls_in_text(
+                "GET \"https://h/a?sig=x\", then\n<https://h/cb#access_token=y>; \
+                 /rest/b?x-amz-signature=z."
+            ),
+            "GET \"https://h/a?sig=REDACTED\", then\n<https://h/cb#access_token=REDACTED>; \
+             /rest/b?x-amz-signature=REDACTED."
+        );
+    }
+
+    #[test]
+    fn a_url_after_a_question_mark_or_hash_in_the_same_word_is_redacted() {
+        assert_eq!(
+            redact_urls_in_text("mean?https://h/p?sig=s3cret"),
+            "mean?https://h/p?sig=REDACTED"
+        );
+        assert_eq!(
+            redact_urls_in_text("see #1(https://h/p?x-amz-credential=s3cret)."),
+            "see #1(https://h/p?x-amz-credential=REDACTED)."
+        );
+        // The whole key still counts, as before.
+        assert_eq!(redact_url("/p?x-amz-a?b=s3cret"), "/p?x-amz-a?b=REDACTED");
+    }
+
+    #[test]
+    fn text_with_nothing_to_redact_is_unchanged() {
+        for text in [
+            "",
+            "  ",
+            "Failed to open /tmp/a b.txt: No such file or directory",
+            "HTTP 404 for https://h/rest/api/3/issue/PROJ-1?expand=names (see #2280)",
+            "Did you mean this?  Try again.\r\n\tdone ",
+            "token=abc outside a query",
+        ] {
+            assert_eq!(redact_urls_in_text(text), text);
+        }
+    }
+
+    // --- #2280: `;` parameters, nested URLs, userinfo ---
+
+    #[test]
+    fn semicolon_separated_parameters_are_redacted() {
+        assert_eq!(
+            redact_url("https://h/p?a=1;token=s3cret"),
+            "https://h/p?a=1;token=REDACTED"
+        );
+        assert_eq!(
+            redact_url("/p?a=1;sig=x&b=2;api_key=y"),
+            "/p?a=1;sig=REDACTED&b=2;api_key=REDACTED"
+        );
+        assert_eq!(
+            redact_url("https://h/cb#state=s;access_token=x"),
+            "https://h/cb#state=s;access_token=REDACTED"
+        );
+    }
+
+    #[test]
+    fn a_secret_value_runs_to_the_next_ampersand_past_any_semicolon() {
+        assert_eq!(redact_url("/p?token=a;b"), "/p?token=REDACTED");
+        assert_eq!(
+            redact_url("/p?token=a;b&page=2"),
+            "/p?token=REDACTED&page=2"
+        );
+        // What follows a secret in the same `&` segment goes with it.
+        assert_eq!(
+            redact_url("/p?a=1;token=x;page=2&b=3"),
+            "/p?a=1;token=REDACTED&b=3"
+        );
+    }
+
+    #[test]
+    fn a_url_nested_raw_in_a_value_is_redacted() {
+        assert_eq!(
+            redact_url("https://h/login?next=https://x/cb?access_token=s3cret"),
+            "https://h/login?next=https://x/cb?access_token=REDACTED"
+        );
+        assert_eq!(
+            redact_url("/p?next=/cb#id_token=s3cret&page=2"),
+            "/p?next=/cb#id_token=REDACTED&page=2"
+        );
+    }
+
+    #[test]
+    fn a_percent_encoded_url_in_a_value_is_redacted() {
+        assert_eq!(
+            redact_url("https://h/login?next=https%3A%2F%2Fx%2Fcb%3Faccess_token%3Ds3cret&page=2"),
+            "https://h/login?next=https%3A%2F%2Fx%2Fcb%3Faccess_token%3DREDACTED&page=2"
+        );
+        assert_eq!(
+            redact_url("/p?redirect=https%3A%2F%2Fx%2Fcb%23id_token%3Ds3cret"),
+            "/p?redirect=https%3A%2F%2Fx%2Fcb%23id_token%3DREDACTED"
+        );
+        assert_eq!(
+            redact_url("/p?next=%2Fcb%3Fa%3D1%3Btoken%3Ds3cret"),
+            "/p?next=%2Fcb%3Fa%3D1%3Btoken%3DREDACTED"
+        );
+    }
+
+    #[test]
+    fn an_encoded_url_before_a_raw_question_mark_or_hash_is_redacted() {
+        assert_eq!(
+            redact_url("/p?next=https%3A%2F%2Fx%2Fcb%3Faccess_token%3Ds3cret?"),
+            "/p?next=https%3A%2F%2Fx%2Fcb%3Faccess_token%3DREDACTED?"
+        );
+        assert_eq!(
+            redact_url("/cb#state=%2Fx%3Fsig%3Ds3cret#top"),
+            "/cb#state=%2Fx%3Fsig%3DREDACTED#top"
+        );
+    }
+
+    #[test]
+    fn an_encoded_url_as_a_bare_parameter_is_redacted() {
+        assert_eq!(
+            redact_url("https://h/redirect?https%3A%2F%2Fx%2Fcb%3Faccess_token%3Ds3cret"),
+            "https://h/redirect?https%3A%2F%2Fx%2Fcb%3Faccess_token%3DREDACTED"
+        );
+    }
+
+    #[test]
+    fn an_encoded_parameter_list_in_a_value_is_redacted() {
+        assert_eq!(
+            redact_url("/p?state=a%3D1%26token%3Ds3cret&page=2"),
+            "/p?state=a%3D1%26token%3DREDACTED&page=2"
+        );
+        assert_eq!(
+            redact_url("/p?state=a%3Dhttps%3A%2F%2Fu%3Apw%40h"),
+            "/p?state=a%3Dhttps%3A%2F%2Fu%3AREDACTED%40h"
+        );
+    }
+
+    #[test]
+    fn the_top_level_path_is_kept_as_written() {
+        // Only a nested value is decoded: the logged URL's own path stays
+        // searchable, as before.
+        let url = "https://h/x%3Ftoken%3Dabc/y?page=2";
+        assert_eq!(redact_url(url), url);
+    }
+
+    #[test]
+    fn a_doubly_encoded_url_in_a_value_is_redacted() {
+        assert_eq!(
+            redact_url("/p?next=https%253A%252F%252Fx%252Fcb%253Fsig%253Ds3cret"),
+            "/p?next=https%253A%252F%252Fx%252Fcb%253Fsig%253DREDACTED"
+        );
+    }
+
+    #[test]
+    fn nested_values_with_nothing_to_redact_are_byte_identical() {
+        for url in [
+            "/p?next=https%3A%2F%2Fx%2Fcb%3Fpage%3D2",
+            "/p?next=https%3a%2f%2fx%2fcb%3fpage%3d2&sort=asc",
+            "/p?next=https://x/cb?page=2;sort=asc#top",
+            "/p?q=a;b&jql=project%20%3D%20PROJ;x",
+            "/p;matrix=1?x=y;;z",
+            "/p?q=100%zz&r=%ff%fe&s=a+b%20c",
+            "/p?email=a@b.c&next=%40home",
+            "/p?;&=;",
+        ] {
+            assert_eq!(redact_url(url), url);
+        }
+    }
+
+    #[test]
+    fn a_userinfo_password_is_redacted() {
+        assert_eq!(
+            redact_url("https://user:s3cret@example.com/x"),
+            "https://user:REDACTED@example.com/x"
+        );
+        // A raw `@` in the password: the host follows the last one.
+        assert_eq!(
+            redact_url("https://user:p@ss@h/x?y=1"),
+            "https://user:REDACTED@h/x?y=1"
+        );
+        assert_eq!(redact_url("ftp://u:pw@h"), "ftp://u:REDACTED@h");
+        assert_eq!(
+            redact_url("https://u:pw@h:8443?x=1"),
+            "https://u:REDACTED@h:8443?x=1"
+        );
+        // A URL that only starts inside the authority of another.
+        assert_eq!(redact_url("a://b://u:p@h"), "a://b://u:REDACTED@h");
+    }
+
+    #[test]
+    fn a_userinfo_password_with_a_raw_slash_question_mark_or_hash_is_redacted() {
+        assert_eq!(
+            redact_url("https://bob:pa#ss@h/x"),
+            "https://bob:REDACTED@h/x"
+        );
+        assert_eq!(redact_url("https://bob:p/w@h"), "https://bob:REDACTED@h");
+        assert_eq!(
+            redact_url("https://bob:p?w@h/x?y=1"),
+            "https://bob:REDACTED@h/x?y=1"
+        );
+    }
+
+    #[test]
+    fn a_userinfo_password_in_a_nested_url_is_redacted() {
+        assert_eq!(
+            redact_url("/p?next=https://u:pw@x/cb"),
+            "/p?next=https://u:REDACTED@x/cb"
+        );
+        assert_eq!(
+            redact_url("/p?next=https%3A%2F%2Fu%3Apw%40x%2Fcb"),
+            "/p?next=https%3A%2F%2Fu%3AREDACTED%40x%2Fcb"
+        );
+        assert_eq!(
+            redact_urls_in_text("mean?https://u:pw@h/p, or (https://u:pw@h/q): cause"),
+            "mean?https://u:REDACTED@h/p, or (https://u:REDACTED@h/q): cause"
+        );
+    }
+
+    #[test]
+    fn urls_without_a_userinfo_password_are_unchanged() {
+        for url in [
+            "https://user@h/x",
+            "https://h:8080/x",
+            "https://[::1]:8080/x",
+            "https://u:@h/x",
+            "https://h/x@y:z",
+            "https://h?x=u:p@h",
+            "https://h:8080/p?email=a@b",
+            "https://h:/p?email=a@b",
+            "https://[::1]:8080/p?email=a@b",
+            "https://h/p?e=a:b@c",
+            "mailto:user@example.com",
+            "git@github.com:org/repo.git",
+            "see https://h and a:b@c",
+            "://",
+        ] {
+            assert_eq!(redact_url(url), url);
+        }
+    }
+
+    /// `url` percent-encoded `times` times over.
+    fn encoded(url: &str, times: usize) -> String {
+        (0..times).fold(url.to_string(), |url, _| {
+            url::form_urlencoded::byte_serialize(url.as_bytes()).collect()
+        })
+    }
+
+    #[test]
+    fn encoding_is_followed_down_to_the_depth_bound() {
+        let secret = "https://x/cb?sig=s3cret";
+        // Fifteen decodings take the value to the deepest level looked into.
+        let deepest = redact_url(&format!("/p?next={}", encoded(secret, 15)));
+        assert_eq!(
+            deepest,
+            format!("/p?next={}", encoded("https://x/cb?sig=REDACTED", 15))
+        );
+        // One more, and the value is redacted whole rather than kept unseen.
+        assert_eq!(
+            redact_url(&format!("/p?next={}", encoded(secret, 16))),
+            "/p?next=REDACTED"
+        );
+    }
+
+    #[test]
+    fn deep_raw_nesting_stops_at_the_depth_bound() {
+        // Far deeper than any stack could recurse: the bound stops it.
+        let url = format!("/p{}", "?n=/q".repeat(100_000));
+        assert_eq!(
+            redact_url(&url),
+            format!("/p{}?n=REDACTED", "?n=/q".repeat(16))
+        );
+        // A plain value past the bound has nothing to hide and is kept.
+        let plain = format!("/p{}?n=v", "?n=/q".repeat(16));
+        assert_eq!(redact_url(&plain), plain);
+    }
+
+    #[test]
+    fn errors_naming_a_secret_url_are_recorded_redacted_across_every_recorder() {
+        let ctx = RequestLogContext::cli();
+        let id = ctx.invocation_id.clone();
+        let failure =
+            "error sending request for url (https://example.atlassian.net/p?api_key=s3cret)";
+        CTX.sync_scope(ctx, || {
+            record_http_with(
+                "jira",
+                "GET",
+                "https://example.atlassian.net/p?api_key=s3cret",
+                Instant::now(),
+                None,
+                Some(failure),
+                HttpExtra::default(),
+            );
+            record_invocation(InvocationOutcome {
+                command: vec!["jira".to_string(), "read".to_string()],
+                command_line: vec!["omni-dev".to_string()],
+                exit_code: 1,
+                error: Some(format!("Failed to read the issue: {failure}")),
+                duration: Duration::from_millis(3),
+            });
+            record_gh(GhOutcome {
+                label: "api repos".to_string(),
+                argv: argv(&["api", "https://example.atlassian.net/p?api_key=s3cret"]),
+                exit_code: Some(1),
+                duration: Duration::from_millis(2),
+                error: Some(format!("gh failed: {failure}")),
+            });
+            record_worktree(WorktreeOutcome {
+                verb: "add".to_string(),
+                argv: argv(&["worktree", "add", "wt"]),
+                exit_code: Some(1),
+                duration: Duration::from_millis(1),
+                error: Some(format!("git failed: {failure}")),
+                context: BTreeMap::new(),
+            });
+        });
+        let records = test_sink::records_for(&id);
+        assert_eq!(records.len(), 4, "{records:?}");
+        let redacted =
+            "error sending request for url (https://example.atlassian.net/p?api_key=REDACTED)";
+        assert_eq!(records[0].kind, RecordKind::Http);
+        assert_eq!(records[0].error.as_deref(), Some(redacted));
+        assert_eq!(records[1].kind, RecordKind::Invocation);
+        assert_eq!(
+            records[1].error.as_deref(),
+            Some(format!("Failed to read the issue: {redacted}").as_str())
+        );
+        assert_eq!(records[2].kind, RecordKind::Gh);
+        assert_eq!(
+            records[2].error.as_deref(),
+            Some(format!("gh failed: {redacted}").as_str())
+        );
+        assert_eq!(records[3].kind, RecordKind::Worktree);
+        assert_eq!(
+            records[3].error.as_deref(),
+            Some(format!("git failed: {redacted}").as_str())
+        );
+        for record in &records {
+            let line = serde_json::to_string(record).unwrap();
+            assert!(!line.contains("s3cret"), "{line}");
+        }
+    }
+
+    #[test]
+    fn every_url_field_redacts_semicolon_nested_and_userinfo_secrets() {
+        // #2280: each form, in `url`, argv, env and `error` across all recorders.
+        let cases = [
+            (
+                "https://example.atlassian.net/p?a=1;token=s3cret-a",
+                "https://example.atlassian.net/p?a=1;token=REDACTED",
+            ),
+            (
+                "https://example.atlassian.net/p?next=https%3A%2F%2Fx%2Fcb%3Faccess_token%3Ds3cret-b",
+                "https://example.atlassian.net/p?next=https%3A%2F%2Fx%2Fcb%3Faccess_token%3DREDACTED",
+            ),
+            (
+                "https://user:s3cret-c@example.atlassian.net/p",
+                "https://user:REDACTED@example.atlassian.net/p",
+            ),
+        ];
+        let ctx = RequestLogContext::cli();
+        let id = ctx.invocation_id.clone();
+        CTX.sync_scope(ctx, || {
+            for (url, _) in cases {
+                record_http_with(
+                    "jira",
+                    "GET",
+                    url,
+                    Instant::now(),
+                    None,
+                    Some(&format!("error sending request for url ({url})")),
+                    HttpExtra::default(),
+                );
+            }
+            record_invocation_with(
+                InvocationOutcome {
+                    command: vec!["jira".to_string(), "read".to_string()],
+                    command_line: argv(&[
+                        "omni-dev",
+                        "--instance",
+                        cases[0].0,
+                        &format!("--url={}", cases[1].0),
+                        cases[2].0,
+                    ]),
+                    exit_code: 1,
+                    error: Some(format!(
+                        "Failed: {}, then {}; then {}.",
+                        cases[0].0, cases[1].0, cases[2].0
+                    )),
+                    duration: Duration::from_millis(3),
+                },
+                [
+                    ("OMNI_DEV_A", cases[0].0),
+                    ("OMNI_DEV_B", cases[1].0),
+                    ("OMNI_DEV_C", cases[2].0),
+                    ("OMNI_DEV_TOKEN", "raw-s3cret"),
+                    ("UNRELATED_VAR", cases[0].0),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string())),
+            );
+            record_gh(GhOutcome {
+                label: "api repos".to_string(),
+                argv: argv(&["api", cases[0].0, cases[1].0, cases[2].0]),
+                exit_code: Some(1),
+                duration: Duration::from_millis(2),
+                error: Some(format!(
+                    "gh failed: {}, {}, {}",
+                    cases[0].0, cases[1].0, cases[2].0
+                )),
+            });
+            record_worktree(WorktreeOutcome {
+                verb: "add".to_string(),
+                argv: argv(&["worktree", "add", cases[0].0, cases[2].0]),
+                exit_code: Some(1),
+                duration: Duration::from_millis(1),
+                error: Some(format!(
+                    "git failed: {}, {}, {}",
+                    cases[0].0, cases[1].0, cases[2].0
+                )),
+                context: BTreeMap::new(),
+            });
+        });
+        let records = test_sink::records_for(&id);
+        assert_eq!(records.len(), 6, "{records:?}");
+        for (record, (_, redacted)) in records.iter().zip(cases) {
+            assert_eq!(record.kind, RecordKind::Http);
+            assert_eq!(record.url.as_deref(), Some(redacted));
+            assert_eq!(
+                record.error.as_deref(),
+                Some(format!("error sending request for url ({redacted})").as_str())
+            );
+        }
+        let invocation = &records[3];
+        assert_eq!(invocation.kind, RecordKind::Invocation);
+        assert_eq!(
+            invocation.command_line,
+            argv(&[
+                "omni-dev",
+                "--instance",
+                cases[0].1,
+                &format!("--url={}", cases[1].1),
+                cases[2].1,
+            ])
+        );
+        assert_eq!(
+            invocation.error.as_deref(),
+            Some(
+                format!(
+                    "Failed: {}, then {}; then {}.",
+                    cases[0].1, cases[1].1, cases[2].1
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            invocation.env,
+            BTreeMap::from([
+                ("OMNI_DEV_A".to_string(), cases[0].1.to_string()),
+                ("OMNI_DEV_B".to_string(), cases[1].1.to_string()),
+                ("OMNI_DEV_C".to_string(), cases[2].1.to_string()),
+                ("OMNI_DEV_TOKEN".to_string(), "REDACTED".to_string()),
+            ])
+        );
+        let gh = &records[4];
+        assert_eq!(gh.kind, RecordKind::Gh);
+        assert_eq!(
+            gh.command_line,
+            argv(&["api", cases[0].1, cases[1].1, cases[2].1])
+        );
+        assert_eq!(
+            gh.error.as_deref(),
+            Some(format!("gh failed: {}, {}, {}", cases[0].1, cases[1].1, cases[2].1).as_str())
+        );
+        let worktree = &records[5];
+        assert_eq!(worktree.kind, RecordKind::Worktree);
+        assert_eq!(
+            worktree.command_line,
+            argv(&["worktree", "add", cases[0].1, cases[2].1])
+        );
+        assert_eq!(
+            worktree.error.as_deref(),
+            Some(format!("git failed: {}, {}, {}", cases[0].1, cases[1].1, cases[2].1).as_str())
+        );
+        for record in &records {
+            let line = serde_json::to_string(record).unwrap();
+            assert!(!line.contains("s3cret"), "{line}");
+        }
     }
 
     #[test]
