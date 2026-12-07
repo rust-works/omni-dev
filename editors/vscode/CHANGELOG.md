@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08
+
+### Added
+- **Conditional Antigravity and zsh launchers in the Agent menu** ([#2272](https://github.com/rust-works/omni-dev/issues/2272)): the editor title-bar **Agent** dropdown now includes **Launch Antigravity** (shown when the `agy` CLI or the configured `omniDevWorktrees.antigravityCommand` is installed) and **Launch zsh** (shown when `zsh` is installed). Both are detected asynchronously on activation (checking standard Unix install locations such as `~/.local/bin` and Homebrew as well as a bounded login-shell fallback for GUI-launched windows), open fresh editor-tab terminals in the active workspace folder independently of the daemon with lowest-free-number titles (`Antigravity`, `Antigravity 2`, … and `zsh`, `zsh 2`, …) that preserve OSC title updates, and report an actionable error without leaving a broken terminal tab when invoked while unavailable.
+
 ## [0.12.0] - 2026-11-09
 
 ### Added
