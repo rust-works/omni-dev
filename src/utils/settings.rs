@@ -321,7 +321,7 @@ fn warn_settings_fallback(dedup: &LoadWarnDedup, message: &str) {
 /// What is wrong with a settings file's contents, and where, without quoting
 /// any of them: the file holds credentials, and serde_json's type errors
 /// repeat the offending value (issue #2281).
-fn describe_parse_error(error: &serde_json::Error) -> String {
+pub(crate) fn describe_parse_error(error: &serde_json::Error) -> String {
     use serde_json::error::Category;
     match error.classify() {
         // serde_json's texts for these are fixed.

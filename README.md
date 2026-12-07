@@ -260,6 +260,10 @@ Self-hosted PATs use `atlassian auth login --auth-mode bearer` without email.
 See [PAT authentication and compatibility limits](docs/user-guide.md#serverdata-center-personal-access-tokens);
 most service operations still target Cloud APIs.
 
+Moving to [jiraiya](https://github.com/rust-works/jiraiya)?
+`omni-dev atlassian migrate secrets` copies your connection settings across; see
+[Migrating to jiraiya](docs/user-guide.md#migrating-to-jiraiya).
+
 ### 📊 Datadog Integration (read-only)
 
 Authenticate against the Datadog API and query metrics, monitors, dashboards,

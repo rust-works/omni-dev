@@ -28,4 +28,5 @@ pub mod inline_comment;
 pub mod instance_url;
 pub mod jira_api;
 pub mod jira_types;
+pub(crate) mod migrate;
 pub mod transition_fields;

@@ -107,6 +107,15 @@ pub const EXEMPT_SECRET_ENV_VARS: &[(&str, &str)] = &[
          once encrypted keys are supported (#2006)",
     ),
     (
+        "ATLASSIAN_OAUTH_ACCESS_TOKEN",
+        "jiraiya's OAuth login, never read by omni-dev; `atlassian migrate secrets` \
+         only detects and removes it in jiraiya's settings.json",
+    ),
+    (
+        "ATLASSIAN_OAUTH_REFRESH_TOKEN",
+        "jiraiya's OAuth login, never read by omni-dev; as ATLASSIAN_OAUTH_ACCESS_TOKEN",
+    ),
+    (
         "PROGRAMMATIC_ACCESS_TOKEN",
         "a Snowflake authenticator wire value, not an environment variable",
     ),
@@ -447,6 +456,44 @@ pub fn secret_var_is_set(env: &impl EnvSource, name: &str) -> bool {
         env.var_triple(name, &file_var_name(name), &command_var_name(name));
     let set = |v: Option<String>| v.is_some_and(|v| !v.is_empty());
     set(value) || set(file) || set(command)
+}
+
+/// The spellings of `name` (`name`, `name_FILE`, `name_COMMAND`) that `env`
+/// sets (non-empty), as configured: each variable's name with its raw value.
+///
+/// For copying configuration, never for using the secret: reads no file and
+/// runs no command. `env` should be a single layer.
+pub(crate) fn secret_spellings(env: &impl EnvSource, name: &str) -> Vec<(String, Secret)> {
+    debug_assert!(
+        SECRET_ENV_VARS.contains(&name),
+        "{name} must be registered in SECRET_ENV_VARS"
+    );
+    let file_var = file_var_name(name);
+    let command_var = command_var_name(name);
+    let (value, file, command) = env.var_triple(name, &file_var, &command_var);
+    [
+        (name.to_string(), value),
+        (file_var, file),
+        (command_var, command),
+    ]
+    .into_iter()
+    .filter_map(|(var, value)| {
+        value
+            .filter(|v| !v.is_empty())
+            .map(|v| (var, Secret::new(v)))
+    })
+    .collect()
+}
+
+/// Every key [jiraiya](https://github.com/rust-works/jiraiya) reads the
+/// secret `name` from: omni-dev's three spellings and its `name_ENV`.
+pub(crate) fn jiraiya_spelling_names(name: &str) -> [String; 4] {
+    [
+        name.to_string(),
+        file_var_name(name),
+        command_var_name(name),
+        format!("{name}_ENV"),
+    ]
 }
 
 /// Reads a secret from `path`, which the variable `file_var` named.

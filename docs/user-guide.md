@@ -763,6 +763,77 @@ omni-dev atlassian jira --instance https://other.atlassian.net read PROJ-1
 omni-dev atlassian jira read PROJ-1 --instance https://other.atlassian.net
 ```
 
+#### Migrating to jiraiya
+
+[jiraiya](https://github.com/rust-works/jiraiya) was extracted from omni-dev
+and reads nothing under `~/.omni-dev/`. This copies everything needed to
+connect to Atlassian into `~/.jiraiya/settings.json`:
+
+```bash
+omni-dev atlassian migrate secrets --dry-run   # what would change, by key name
+omni-dev atlassian migrate secrets             # confirm each setting
+omni-dev atlassian migrate secrets --force     # migrate everything, ask nothing
+```
+
+Run `jiraiya auth status` afterwards to check the credentials against the site.
+
+| omni-dev                                   | jiraiya                       |
+|--------------------------------------------|-------------------------------|
+| `ATLASSIAN_INSTANCE_URL`                   | same                          |
+| `ATLASSIAN_EMAIL`                          | same                          |
+| `ATLASSIAN_API_TOKEN`, `_FILE`, `_COMMAND` | same                          |
+| `ATLASSIAN_PAT`, `_FILE`, `_COMMAND`       | same                          |
+| `OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP`   | `JIRAIYA_ALLOW_INSECURE_HTTP` |
+
+`_FILE` and `_COMMAND` are copied as written: no file is read and no helper is
+run. A `_FILE` under `~/.omni-dev/` is warned about, since deleting omni-dev's
+data would break it. MCP, editor, request-log, HTTP-timeout and
+secret-command settings are not migrated, and `~/.omni-dev/settings.json` is
+never modified.
+
+**Where values come from.** The settings file **wins** over the environment,
+the reverse of how omni-dev resolves them at run time. A process environment
+variable only fills what the file lacks:
+
+- The auth mode is the file's when it has one: a file with an API token never
+  gains a PAT from the environment, and the reverse. A PAT gains no email from
+  the environment.
+- `OMNI_DEV_ATLASSIAN_INSTANCE` supplies the instance URL only when neither
+  the file nor `ATLASSIAN_INSTANCE_URL` does.
+- Without `--profile`, the base `env` map and every profile with Atlassian keys
+  are migrated to the map of the same name, and the environment fills only the
+  base map. With `--profile <NAME>` (or `OMNI_DEV_PROFILE`), only that profile
+  is migrated, and the environment fills it.
+- An exported value that differs from the one copied is reported by name.
+
+jiraiya ignores exported credential variables under a selected profile, so each
+migrated profile must be complete in its own map.
+
+**Confirmation.** Without `--force`, each setting in each map is confirmed
+separately, and only `y` or `yes` accepts. A value the target already holds is
+not asked about. If input ends before the last question, nothing is written, so
+scripts need `--force`. Declining some settings can leave a login incomplete,
+or pair a token with a different site; both are warned about.
+
+**What is written.** Only the fields the migration needs change; other keys,
+profiles and sections are kept (key order and whitespace may change). Keys are
+removed only where leaving them would break the migrated login: other forms of
+the token being written (including jiraiya's `_ENV`), the other mode's token,
+and jiraiya's OAuth login (`ATLASSIAN_OAUTH_*`, which is not revoked at
+Atlassian). The question that writes the token names them. If the token is
+already identical but such keys are present, nothing is asked or removed: the
+map is skipped until you pass `--force` or remove them yourself.
+
+A map that would not be a usable login (both token modes, no token, email or
+instance URL, or a URL jiraiya would refuse) is skipped with the reason, the
+other maps are still migrated, and the command exits non-zero. `--force` does
+not skip these checks.
+
+The file is replaced atomically (`0600`, following a symlink) while holding
+jiraiya's `settings.json.lock`. Without `--force`, if the target's connection
+settings changed while you were answering, nothing is written. No token or
+`_COMMAND` string is ever printed.
+
 #### Destructive Commands
 
 > **⚠️ Destructive commands require confirmation.**
