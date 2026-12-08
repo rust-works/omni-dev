@@ -248,6 +248,10 @@ mod tests {
         assert_eq!(DEFAULT_READ_TIMEOUT, Duration::from_secs(120));
     }
 
+    fn is_429(status: u16, _body: &[u8]) -> bool {
+        status == 429
+    }
+
     #[tokio::test]
     async fn retries_429_then_succeeds_and_logs_each_attempt() {
         let server = MockServer::start().await;
@@ -273,7 +277,7 @@ mod tests {
             |_started, _result| {
                 calls.fetch_add(1, Ordering::SeqCst);
             },
-            |status, _body| status == 429,
+            is_429,
         )
         .await
         .unwrap();
@@ -299,7 +303,7 @@ mod tests {
             |_s, _r| {
                 calls.fetch_add(1, Ordering::SeqCst);
             },
-            |status, _body| status == 429,
+            is_429,
         )
         .await
         .unwrap();
@@ -319,13 +323,9 @@ mod tests {
 
         let client = reqwest::Client::new();
         let url = format!("{}/x", server.uri());
-        let resp = retry_if(
-            || client.get(&url),
-            |_s, _r| {},
-            |status, _body| status == 429,
-        )
-        .await
-        .unwrap();
+        let resp = retry_if(|| client.get(&url), |_s, _r| {}, is_429)
+            .await
+            .unwrap();
         assert_eq!(resp.status().as_u16(), 500);
     }
 
@@ -343,7 +343,7 @@ mod tests {
             |_s, _r| {
                 calls.fetch_add(1, Ordering::SeqCst);
             },
-            |status, _body| status == 429,
+            is_429,
         )
         .await;
         assert!(result.is_err());
@@ -479,13 +479,9 @@ mod tests {
 
         let client = reqwest::Client::new();
         let url = format!("{}/x", server.uri());
-        let resp = retry_if(
-            || client.get(&url),
-            |_s, _r| {},
-            |status, _body| status == 429,
-        )
-        .await
-        .unwrap();
+        let resp = retry_if(|| client.get(&url), |_s, _r| {}, is_429)
+            .await
+            .unwrap();
         assert_eq!(resp.status().as_u16(), 429);
         assert_eq!(resp.headers().get("X-RateLimit-Remaining").unwrap(), "0");
         let body = resp.text().await.unwrap();
