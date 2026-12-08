@@ -37,8 +37,7 @@ pub use url::extract_video_id;
 /// a `wiremock::MockServer::uri()` instead.
 const DEFAULT_BASE_URL: &str = "https://www.youtube.com";
 
-/// HTTP request timeout. Picked to match
-/// [`crate::atlassian::client::AtlassianClient`]'s 30 s timeout.
+/// HTTP request timeout (30 s).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// User-Agent advertised to YouTube on InnerTube `/player` calls. Must
