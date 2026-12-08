@@ -14,7 +14,6 @@ Complete documentation for omni-dev - the intelligent Git commit message toolkit
 - **[Local Overrides](local-overrides.md)** - Personal configuration customization
 - **[Configuration Best Practices](configuration-best-practices.md)** - Writing effective scopes and guidelines
 - **[AI Backends](ai-backends.md)** - Claude API, Claude CLI, OpenAI, Ollama, and Bedrock setup
-- **[Anthropic Gateway](anthropic-gateway.md)** - `omni-dev ai gateway serve/env/fields`: serve the Anthropic Messages API to Claude Code and the Anthropic SDKs from an OpenAI-protocol model (OpenAI, Ollama, LM Studio, vLLM, OpenRouter, Fireworks); field policy, reasoning, daemon service
 - **[Jev (TypeSafe System One)](jev.md)** - `omni-dev ai jev choice/score/noul/ask`: typed probabilistic judgments (pick-one, rate-on-a-scale, yes/no probability) instead of generated text; credentials, `--jev-model`, ordering caveats
 - **[Examples](examples.md)** - Real-world usage examples across different project types
 
@@ -25,6 +24,10 @@ Complete documentation for omni-dev - the intelligent Git commit message toolkit
 ### Datadog Integration (removed — use `pup`)
 
 - **[User Guide - Datadog (removed — use `pup`)](user-guide.md#datadog-removed--use-pup)** - Datadog CLI and MCP functionality was removed in favour of [DataDog/pup](https://github.com/DataDog/pup) and [Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/)
+
+### Anthropic Gateway (removed — use `airmate`)
+
+- **[rust-works/airmate](https://github.com/rust-works/airmate)** - The Anthropic Messages gateway (`omni-dev ai gateway` and the daemon's `anthropic-gateway` service, [ADR-0098](adrs/adr-0098.md)) was removed in favour of `airmate` (`cargo install --git https://github.com/rust-works/airmate airmate`)
 
 ### Gmail and Drive (moved to gwi)
 
