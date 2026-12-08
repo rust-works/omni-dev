@@ -8,9 +8,9 @@ scopes:
     examples: ["claude: add contextual prompting", "claude: fix API error handling"]
     file_patterns: ["src/claude.rs", "src/claude/**", "src/data/context.rs"]
   - name: "atlassian"
-    description: "Atlassian JIRA/Confluence integration and API client"
-    examples: ["atlassian: add post_json to AtlassianClient", "atlassian: implement jira search"]
-    file_patterns: ["src/atlassian.rs", "src/atlassian/**", "src/cli/atlassian/**"]
+    description: "Atlassian configuration migration to jiraiya (`atlassian migrate secrets`) and moved-command notice"
+    examples: ["atlassian: update migrate secrets validation", "atlassian: clarify jiraiya moved notice"]
+    file_patterns: ["src/atlassian.rs", "src/atlassian/auth.rs", "src/atlassian/instance_url.rs", "src/atlassian/migrate.rs", "src/cli/atlassian.rs", "src/cli/atlassian/migrate.rs"]
   - name: "datadog"
     description: "Datadog monitoring integration and REST API client"
     examples: ["datadog: add get_parsed to DatadogClient", "datadog: implement monitor search"]
@@ -57,7 +57,7 @@ scopes:
     file_patterns: ["src/request_log.rs", "src/cli/log.rs", "src/cli/log/**"]
   - name: "resources"
     description: "Embedded reference content registry shared by CLI and MCP"
-    examples: ["resources: add jfm spec entry", "resources: extract specs into shared registry"]
+    examples: ["resources: extract specs into shared registry", "resources: handle empty resource registry"]
     file_patterns: ["src/resources.rs"]
   - name: "data"
     description: "Data structures and serialization"
@@ -116,7 +116,7 @@ allow:
   - "src/lib.rs"
   # Fixtures shared by every subsystem's unit tests.
   - "src/test_support.rs"
-  # Standalone helper binaries (ADF schema codegen/drift), not a subsystem.
+  # Standalone helper binaries (e.g. drift checkers), not a subsystem.
   - "src/bin/**"
   # Embedded prompt/config templates consumed by many subsystems.
   - "src/templates/**"
