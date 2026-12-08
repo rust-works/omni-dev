@@ -1,8 +1,0 @@
-{
-  "npm_package": "@atlaskit/adf-schema",
-  "version": "57.7.79",
-  "tarball_url": "https://registry.npmjs.org/@atlaskit/adf-schema/-/adf-schema-57.7.79.tgz",
-  "tarball_sha256": "af85eb0e1a358b33182cb2dade287d85b1168c4ed8e82e1c8d238f35f2dc9c80",
-  "source_path_in_tarball": "package/dist/json-schema/v1/full.json",
-  "full_json_sha256": "5128562b75278c8a83e7e3619a570205bc80d59696985ec31a7a7883cff66fbe"
-}

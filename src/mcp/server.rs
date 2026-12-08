@@ -1,7 +1,5 @@
 //! MCP server setup: tool router composition and protocol capabilities.
 
-use std::sync::Arc;
-
 use rmcp::{
     handler::server::router::tool::ToolRouter,
     model::{
@@ -13,7 +11,6 @@ use rmcp::{
     tool_handler, ErrorData as McpError, RoleServer, ServerHandler,
 };
 
-use super::catalogue_cache::CatalogueCache;
 use super::resources;
 use crate::request_log;
 
@@ -25,10 +22,6 @@ use crate::request_log;
 pub struct OmniDevServer {
     /// Combined tool router.
     pub tool_router: ToolRouter<Self>,
-    /// Shared TTL-bounded cache for near-static JIRA catalogue API responses.
-    /// Wrapped in `Arc` so cloning the server stays cheap (rmcp clones the
-    /// handler per request).
-    pub catalogue_cache: Arc<CatalogueCache>,
 }
 
 impl Default for OmniDevServer {
@@ -41,10 +34,6 @@ impl OmniDevServer {
     /// Constructs a new server with all tool routers combined.
     pub fn new() -> Self {
         let tool_router = Self::git_tool_router()
-            + Self::jira_tool_router()
-            + Self::jira_core_tool_router()
-            + Self::confluence_tool_router()
-            + Self::atlassian_tool_router()
             + Self::ai_tool_router()
             + Self::jev_tool_router()
             + Self::config_tool_router()
@@ -58,10 +47,7 @@ impl OmniDevServer {
         #[cfg(unix)]
         let tool_router = tool_router + Self::snowflake_tool_router();
 
-        Self {
-            tool_router,
-            catalogue_cache: Arc::new(CatalogueCache::default()),
-        }
+        Self { tool_router }
     }
 }
 
@@ -120,11 +106,9 @@ impl ServerHandler for OmniDevServer {
         .with_protocol_version(ProtocolVersion::V_2024_11_05)
         .with_instructions(
             "omni-dev MCP server. Provides tools for git analysis, commit \
-             improvement, and Atlassian integration. Resources expose \
-             URI-addressable content via `jira://`, `confluence://`, and \
-             `omni-dev://` (e.g. `omni-dev://specs/jfm` for the \
-             JIRA-Flavoured Markdown reference — fetch before writing JIRA or \
-             Confluence content).",
+             improvement, AI chat, Datadog, Snowflake, browser bridge, \
+             transcripts, and request logs. Jira and Confluence tools moved \
+             to jiraiya-mcp (https://github.com/rust-works/jiraiya).",
         )
     }
 
@@ -195,45 +179,6 @@ mod tests {
     }
 
     #[test]
-    fn tool_router_registers_confluence_tools() {
-        let server = OmniDevServer::new();
-        for name in [
-            "confluence_children",
-            "confluence_copy",
-            "confluence_comment_list",
-            "confluence_comment_add",
-            "confluence_comment_audit",
-            "confluence_comment_reanchor",
-            "confluence_comment_edit",
-            "confluence_comment_delete",
-            "confluence_comment_resolve",
-            "confluence_comment_reopen",
-            "confluence_label_list",
-            "confluence_label_add",
-            "confluence_label_remove",
-            "confluence_user_search",
-            "confluence_user_get",
-            "confluence_watcher_status",
-            "confluence_watcher_add",
-            "confluence_watcher_remove",
-            "confluence_restriction_get",
-            "confluence_restriction_grant",
-            "confluence_restriction_revoke",
-            "confluence_attachment_upload",
-            "confluence_attachment_update",
-            "confluence_attachment_list",
-            "confluence_attachment_download",
-            "confluence_attachment_delete",
-            "confluence_space_list",
-        ] {
-            assert!(
-                server.tool_router.has_route(name),
-                "expected router to register {name}"
-            );
-        }
-    }
-
-    #[test]
     fn tool_router_lists_all_registered_tools() {
         let server = OmniDevServer::new();
         let tools = server.tool_router.list_all();
@@ -245,89 +190,16 @@ mod tests {
             "git_lint_commits",
             "git_twiddle_commits",
             "git_create_pr",
-            "confluence_children",
             "ai_chat",
             "claude_skills_sync",
             "claude_skills_clean",
             "claude_skills_status",
             "config_models_show",
-            "atlassian_auth_status",
         ] {
             assert!(
                 names.contains(&expected),
                 "missing tool {expected}; got {names:?}"
             );
-        }
-    }
-
-    #[test]
-    fn tool_router_registers_all_jira_extension_tools() {
-        let server = OmniDevServer::new();
-        let expected = [
-            "jira_attachment_download",
-            "jira_attachment_images",
-            "jira_attachment_upload",
-            "jira_attachment_delete",
-            "jira_board_list",
-            "jira_board_issues",
-            "jira_changelog",
-            "jira_delete",
-            "jira_field_list",
-            "jira_field_options",
-            "jira_link_list",
-            "jira_link_types",
-            "jira_link_remove",
-            "jira_link_remote_list",
-            "jira_link_remote_create",
-            "jira_link_remote_delete",
-            "jira_link_create",
-            "jira_link_parent",
-            "jira_label_add",
-            "jira_label_remove",
-            "jira_project_list",
-            "jira_sprint_list",
-            "jira_sprint_issues",
-            "jira_sprint_add",
-            "jira_sprint_create",
-            "jira_sprint_update",
-            "jira_sprint_delete",
-            "jira_watcher_list",
-            "jira_watcher_add",
-            "jira_watcher_remove",
-            "jira_worklog_list",
-            "jira_worklog_add",
-            "jira_worklog_update",
-            "jira_worklog_delete",
-            "jira_version_list",
-            "jira_version_create",
-            "jira_version_release",
-            "jira_version_archive",
-            "jira_version_rename",
-            "jira_version_delete",
-            "jira_component_list",
-            "jira_component_create",
-            "jira_component_update",
-            "jira_component_delete",
-        ];
-        for name in expected {
-            assert!(server.tool_router.has_route(name), "missing route: {name}");
-        }
-    }
-
-    #[test]
-    fn tool_router_registers_all_confluence_and_atlassian_tools() {
-        let server = OmniDevServer::new();
-        for name in [
-            "confluence_read",
-            "confluence_search",
-            "confluence_create",
-            "confluence_write",
-            "confluence_delete",
-            "confluence_move",
-            "confluence_download",
-            "atlassian_convert",
-        ] {
-            assert!(server.tool_router.has_route(name), "missing: {name}");
         }
     }
 
@@ -340,7 +212,6 @@ mod tests {
             "claude_skills_clean",
             "claude_skills_status",
             "config_models_show",
-            "atlassian_auth_status",
         ] {
             assert!(
                 server.tool_router.has_route(name),
@@ -358,7 +229,7 @@ mod tests {
             from_new.tool_router.list_all().len(),
         );
         assert!(from_default.tool_router.has_route("git_view_commits"));
-        assert!(from_default.tool_router.has_route("confluence_children"));
+        assert!(from_default.tool_router.has_route("datadog_auth_status"));
     }
 
     #[test]
@@ -375,6 +246,39 @@ mod tests {
             "datadog_logs_search",
         ] {
             assert!(server.tool_router.has_route(name), "missing route: {name}");
+        }
+    }
+
+    /// All Jira, Confluence, and Atlassian tools moved to `jiraiya-mcp`
+    /// (#2298). None may remain registered on `omni-dev-mcp`.
+    #[test]
+    fn tool_router_no_longer_registers_atlassian_tools() {
+        let server = OmniDevServer::new();
+        let tools = server.tool_router.list_all();
+        for tool in &tools {
+            let name = tool.name.as_ref();
+            assert!(
+                !name.starts_with("jira_")
+                    && !name.starts_with("confluence_")
+                    && !name.starts_with("atlassian_"),
+                "unexpected Atlassian tool registered: {name}"
+            );
+        }
+        for removed in [
+            "jira_read",
+            "jira_search",
+            "jira_create",
+            "jira_write",
+            "confluence_read",
+            "confluence_search",
+            "confluence_children",
+            "atlassian_convert",
+            "atlassian_auth_status",
+        ] {
+            assert!(
+                !server.tool_router.has_route(removed),
+                "unexpected route: {removed}"
+            );
         }
     }
 
@@ -445,28 +349,6 @@ mod tests {
             "snowflake_disconnect",
         ] {
             assert!(server.tool_router.has_route(name), "missing route: {name}");
-        }
-    }
-
-    #[test]
-    fn tool_router_registers_all_jira_tools() {
-        let server = OmniDevServer::new();
-        for name in [
-            "jira_read",
-            "jira_search",
-            "jira_create",
-            "jira_write",
-            "jira_edit",
-            "jira_transition",
-            "jira_transition_list",
-            "jira_comment",
-            "jira_comment_edit",
-            "jira_comment_delete",
-            "jira_dev",
-            "jira_user_search",
-            "jira_user_get",
-        ] {
-            assert!(server.tool_router.has_route(name), "missing tool: {name}");
         }
     }
 }

@@ -1,263 +1,192 @@
-//! Atlassian CLI commands for JIRA and Confluence.
+//! Atlassian CLI stub and configuration migration to jiraiya.
+//!
+//! All Jira, Confluence, JFM conversion, and Atlassian authentication
+//! functionality moved to [jiraiya](https://github.com/rust-works/jiraiya)
+//! (#2298). Only `omni-dev atlassian migrate secrets` remains functional; the
+//! removed subcommands stay behind as hidden stubs that accept any arguments
+//! or flags and exit non-zero with a pointer to jiraiya.
 
-pub(crate) mod auth;
-pub mod confluence;
-pub(crate) mod convert;
-pub(crate) mod format;
-pub(crate) mod helpers;
-pub mod jira;
 pub(crate) mod migrate;
 
-use anyhow::Result;
-use clap::{Args, Parser, Subcommand};
+use anyhow::{bail, Result};
+use clap::{Parser, Subcommand};
 
-/// `--instance`: per-invocation Atlassian tenant override.
-///
-/// Scoped to the commands that read Atlassian credentials — subtree-global on
-/// `jira` and `confluence`, and a plain flag on `auth status` — per the
-/// placement rule in [`crate::cli::ai_backend_args`]. `convert`, `auth login`,
-/// and `auth logout` never load credentials, so they reject it (#1778).
-#[derive(Args, Debug, Clone, Default)]
-pub struct InstanceArg {
-    /// Overrides the Atlassian instance URL (e.g.
-    /// `https://org.atlassian.net`) for this JIRA/Confluence command.
-    ///
-    /// Takes precedence over `ATLASSIAN_INSTANCE_URL` / settings.json (email
-    /// and API token still come from the environment/settings). Lets a
-    /// multi-site user target a specific tenant per invocation. Equivalent to
-    /// setting `OMNI_DEV_ATLASSIAN_INSTANCE`.
-    #[arg(long, global = true, value_name = "URL")]
-    pub instance: Option<String>,
-}
+/// Short one-line summary for `omni-dev --help` and `-h`.
+const MOVED_ABOUT: &str =
+    "All Atlassian (Jira and Confluence) functionality has moved to jiraiya: \
+     https://github.com/rust-works/jiraiya";
 
-impl InstanceArg {
-    /// Forwards `--instance` to the env var that
-    /// [`crate::atlassian::auth::load_credentials`] reads (#1117). When absent,
-    /// any existing value is left untouched so the env-var path still works.
-    pub fn apply(&self) {
-        if let Some(instance) = &self.instance {
-            std::env::set_var(
-                crate::atlassian::auth::ATLASSIAN_INSTANCE_OVERRIDE_ENV,
-                instance,
-            );
-        }
-    }
-}
+/// Full notice printed by `omni-dev atlassian`, `omni-dev atlassian --help`,
+/// and any removed Atlassian subcommand.
+pub const MOVED_NOTICE: &str = "\
+All Atlassian (Jira and Confluence) functionality has moved to jiraiya:
+https://github.com/rust-works/jiraiya
 
-/// Atlassian: JIRA and Confluence operations.
+To copy your connection settings across, run:
+  omni-dev atlassian migrate secrets";
+
+/// Atlassian functionality has moved to jiraiya.
 #[derive(Parser)]
+#[command(about = MOVED_ABOUT, long_about = MOVED_NOTICE)]
 pub struct AtlassianCommand {
     /// The Atlassian subcommand to execute.
     #[command(subcommand)]
-    pub command: AtlassianSubcommands,
+    pub command: Option<AtlassianSubcommands>,
+}
+
+/// Arguments of a removed Atlassian subcommand.
+///
+/// Accepts and ignores every argument or flag (including `--help`) so every
+/// historical invocation prints [`MOVED_NOTICE`] and exits non-zero instead of
+/// clap's "unrecognized subcommand".
+#[derive(Parser)]
+#[command(disable_help_flag = true, disable_help_subcommand = true)]
+pub struct MovedSubcommand {
+    /// Ignored; the subcommand has moved to jiraiya.
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        num_args = 0..,
+        hide = true
+    )]
+    args: Vec<String>,
+}
+
+impl MovedSubcommand {
+    /// Always fails with [`MOVED_NOTICE`].
+    fn execute(self) -> Result<()> {
+        bail!("{MOVED_NOTICE}");
+    }
 }
 
 /// Atlassian subcommands.
 #[derive(Subcommand)]
 pub enum AtlassianSubcommands {
-    /// JIRA issue management, search, agile boards, and more.
-    Jira(jira::JiraCommand),
-    /// Confluence page management, search, and more.
-    Confluence(confluence::ConfluenceCommand),
-    /// Converts between JFM markdown and ADF JSON.
-    Convert(convert::ConvertCommand),
-    /// Manages Atlassian Cloud credentials.
-    Auth(auth::AuthCommand),
     /// Copies Atlassian configuration to jiraiya, which was extracted from omni-dev.
     Migrate(migrate::MigrateCommand),
+    /// Moved to jiraiya.
+    #[command(hide = true)]
+    Jira(MovedSubcommand),
+    /// Moved to jiraiya.
+    #[command(hide = true)]
+    Confluence(MovedSubcommand),
+    /// Moved to jiraiya.
+    #[command(hide = true)]
+    Convert(MovedSubcommand),
+    /// Moved to jiraiya.
+    #[command(hide = true)]
+    Auth(MovedSubcommand),
 }
 
 impl AtlassianCommand {
     /// Executes the Atlassian command.
-    pub async fn execute(self) -> Result<()> {
+    pub fn execute(self) -> Result<()> {
         match self.command {
-            AtlassianSubcommands::Jira(cmd) => cmd.execute().await,
-            AtlassianSubcommands::Confluence(cmd) => cmd.execute().await,
-            AtlassianSubcommands::Convert(cmd) => cmd.execute(),
-            AtlassianSubcommands::Auth(cmd) => cmd.execute().await,
-            AtlassianSubcommands::Migrate(cmd) => cmd.execute(), // patchcov: coverage ignore-line reason="process-bound: reads and writes the real user's settings files and stdin; SecretsCommand::run is the tested seam"
+            None => {
+                println!("{MOVED_NOTICE}");
+                Ok(())
+            }
+            Some(AtlassianSubcommands::Migrate(cmd)) => cmd.execute(), // patchcov: coverage ignore-line reason="process-bound: reads and writes the real user's settings files and stdin; SecretsCommand::run is the tested seam"
+            Some(
+                AtlassianSubcommands::Jira(cmd)
+                | AtlassianSubcommands::Confluence(cmd)
+                | AtlassianSubcommands::Convert(cmd)
+                | AtlassianSubcommands::Auth(cmd),
+            ) => cmd.execute(),
         }
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::cli::{Cli, Commands};
+    use clap::CommandFactory;
 
-    // ── InstanceArg (#1778) ──
-
-    const INSTANCE_VAR: &str = "OMNI_DEV_ATLASSIAN_INSTANCE";
-
-    /// Serialises on the shared env lock and restores `OMNI_DEV_ATLASSIAN_INSTANCE`.
-    struct InstanceEnvGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        saved: Option<String>,
+    fn parse(args: &[&str]) -> Cli {
+        let mut argv = vec!["omni-dev"];
+        argv.extend_from_slice(args);
+        Cli::try_parse_from(argv).unwrap()
     }
 
-    impl InstanceEnvGuard {
-        fn new() -> Self {
-            let lock = crate::claude::ai::claude_cli::CLI_ENV_LOCK
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let saved = std::env::var(INSTANCE_VAR).ok();
-            std::env::remove_var(INSTANCE_VAR);
-            Self { _lock: lock, saved }
-        }
-    }
-
-    impl Drop for InstanceEnvGuard {
-        fn drop(&mut self) {
-            match &self.saved {
-                Some(v) => std::env::set_var(INSTANCE_VAR, v),
-                None => std::env::remove_var(INSTANCE_VAR),
+    #[test]
+    fn bare_atlassian_prints_moved_notice_and_succeeds() {
+        let cli = parse(&["atlassian"]);
+        match cli.command {
+            Commands::Atlassian(cmd) => {
+                assert!(cmd.command.is_none());
+                cmd.execute().unwrap();
             }
+            _ => panic!("expected Commands::Atlassian"),
         }
     }
 
     #[test]
-    fn instance_apply_sets_env_var() {
-        let _g = InstanceEnvGuard::new();
-        InstanceArg {
-            instance: Some("https://org.atlassian.net".to_string()),
+    fn help_shows_moved_notice_and_only_migrate_subcommand() {
+        let mut root = Cli::command();
+        let sub = root
+            .find_subcommand_mut("atlassian")
+            .expect("atlassian subcommand exists");
+        let long_help = sub.render_long_help().to_string();
+        assert!(long_help.contains("jiraiya"), "{long_help}");
+        assert!(
+            long_help.contains("https://github.com/rust-works/jiraiya"),
+            "{long_help}"
+        );
+        assert!(
+            long_help.contains("omni-dev atlassian migrate secrets"),
+            "{long_help}"
+        );
+        assert!(long_help.contains("migrate"), "{long_help}");
+
+        for removed in ["jira", "confluence", "convert", "auth"] {
+            let hidden = sub
+                .find_subcommand(removed)
+                .unwrap_or_else(|| panic!("hidden stub `{removed}` must be registered"));
+            assert!(hidden.is_hide_set(), "`{removed}` must be hidden from help");
         }
-        .apply();
-        assert_eq!(
-            std::env::var(INSTANCE_VAR).ok().as_deref(),
-            Some("https://org.atlassian.net")
-        );
     }
 
     #[test]
-    fn instance_apply_absent_leaves_env_var() {
-        let _g = InstanceEnvGuard::new();
-        std::env::set_var(INSTANCE_VAR, "https://preset.atlassian.net");
-        InstanceArg::default().apply();
-        assert_eq!(
-            std::env::var(INSTANCE_VAR).ok().as_deref(),
-            Some("https://preset.atlassian.net")
-        );
-    }
-
-    #[test]
-    fn instance_parses_on_readers_and_is_rejected_elsewhere() {
-        use crate::cli::Cli;
-        use clap::Parser;
-
-        let url = "https://x.atlassian.net";
-        for argv in [
+    fn every_removed_subcommand_invocation_fails_with_moved_notice() {
+        for args in [
+            &["atlassian", "jira"][..],
+            &["atlassian", "jira", "read", "PROJ-1"][..],
             &[
-                "omni-dev",
                 "atlassian",
                 "jira",
                 "--instance",
-                url,
-                "read",
-                "K-1",
+                "https://org.atlassian.net",
+                "search",
+                "--jql",
+                "project = ENG",
             ][..],
+            &["atlassian", "jira", "--help"][..],
+            &["atlassian", "jira", "-h"][..],
+            &["atlassian", "confluence"][..],
             &[
-                "omni-dev",
-                "atlassian",
-                "jira",
-                "read",
-                "K-1",
-                "--instance",
-                url,
-            ],
-            &[
-                "omni-dev",
                 "atlassian",
                 "confluence",
-                "--instance",
-                url,
                 "read",
-                "1",
-            ],
-            &["omni-dev", "atlassian", "auth", "status", "--instance", url],
-        ] {
-            assert!(Cli::try_parse_from(argv).is_ok(), "{argv:?}");
-        }
-        for argv in [
-            &[
-                "omni-dev",
-                "--instance",
-                url,
-                "atlassian",
-                "jira",
-                "read",
-                "K-1",
+                "12345",
+                "--output",
+                "json",
             ][..],
-            &[
-                "omni-dev",
-                "atlassian",
-                "--instance",
-                url,
-                "jira",
-                "read",
-                "K-1",
-            ],
-            &["omni-dev", "atlassian", "auth", "login", "--instance", url],
-            &[
-                "omni-dev",
-                "git",
-                "commit",
-                "message",
-                "view",
-                "--instance",
-                url,
-            ],
+            &["atlassian", "confluence", "--help"][..],
+            &["atlassian", "convert", "to-adf", "doc.md"][..],
+            &["atlassian", "convert", "--help"][..],
+            &["atlassian", "auth", "status"][..],
+            &["atlassian", "auth", "login", "--auth-mode", "pat"][..],
+            &["atlassian", "auth", "--help"][..],
         ] {
-            assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
+            let cli = parse(args);
+            let err = match cli.command {
+                Commands::Atlassian(cmd) => cmd.execute().unwrap_err(),
+                _ => panic!("expected Commands::Atlassian for {args:?}"),
+            };
+            let msg = err.to_string();
+            assert_eq!(msg, MOVED_NOTICE, "unexpected error for {args:?}: {msg}");
         }
-    }
-
-    #[test]
-    fn atlassian_subcommands_jira_variant() {
-        let cmd = AtlassianCommand {
-            command: AtlassianSubcommands::Jira(jira::JiraCommand {
-                command: jira::JiraSubcommands::Edit(jira::edit::EditCommand {
-                    key: "PROJ-1".to_string(),
-                }),
-                instance: crate::cli::atlassian::InstanceArg::default(),
-            }),
-        };
-        assert!(matches!(cmd.command, AtlassianSubcommands::Jira(_)));
-    }
-
-    #[test]
-    fn atlassian_subcommands_confluence_variant() {
-        let cmd = AtlassianCommand {
-            command: AtlassianSubcommands::Confluence(confluence::ConfluenceCommand {
-                command: confluence::ConfluenceSubcommands::Edit(confluence::edit::EditCommand {
-                    id: "12345".to_string(),
-                }),
-                instance: crate::cli::atlassian::InstanceArg::default(),
-            }),
-        };
-        assert!(matches!(cmd.command, AtlassianSubcommands::Confluence(_)));
-    }
-
-    #[test]
-    fn atlassian_subcommands_auth_variant() {
-        let cmd = AtlassianCommand {
-            command: AtlassianSubcommands::Auth(auth::AuthCommand {
-                command: auth::AuthSubcommands::Login(auth::LoginCommand {
-                    auth_mode: crate::atlassian::auth::AuthMode::Basic,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, AtlassianSubcommands::Auth(_)));
-    }
-
-    #[test]
-    fn atlassian_subcommands_convert_variant() {
-        let cmd = AtlassianCommand {
-            command: AtlassianSubcommands::Convert(convert::ConvertCommand {
-                command: convert::ConvertSubcommands::FromAdf(convert::FromAdfCommand {
-                    file: None,
-                    strip_local_ids: false,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, AtlassianSubcommands::Convert(_)));
     }
 }

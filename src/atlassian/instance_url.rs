@@ -1,19 +1,16 @@
 //! Validation of the Atlassian instance URL.
 //!
-//! The instance URL reaches omni-dev from `atlassian auth login`,
-//! `ATLASSIAN_INSTANCE_URL` (environment or settings), `--instance` and
-//! `OMNI_DEV_ATLASSIAN_INSTANCE`. Every source goes through
-//! [`validate_instance_url`] before credentials are sent to it, so a URL
-//! without a scheme, a browser address pasted in, or a plain `http://` site
-//! is refused with a message naming the fix instead of failing later with an
-//! unrelated error, or sending the credentials in clear text.
+//! Used by `omni-dev atlassian migrate secrets` to verify that migrated
+//! `ATLASSIAN_INSTANCE_URL` values will be accepted by
+//! [jiraiya](https://github.com/rust-works/jiraiya) (issue #2285). Every URL
+//! goes through [`validate_instance_url`] so a URL without a scheme, a browser
+//! address pasted in, or a plain `http://` site is refused with a message
+//! naming the fix.
 
 use std::net::IpAddr;
 
 use anyhow::{bail, Result};
 use url::{Host, Url};
-
-use crate::utils::env::{truthy_var, EnvSource};
 
 /// Environment variable / settings key that permits `http://` instance URLs.
 ///
@@ -21,11 +18,6 @@ use crate::utils::env::{truthy_var, EnvSource};
 /// private network. It never applies to Atlassian Cloud (`*.atlassian.net` or
 /// legacy `*.jira.com`).
 pub const ALLOW_INSECURE_HTTP_ENV: &str = "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP";
-
-/// Whether [`ALLOW_INSECURE_HTTP_ENV`] is set to a truthy value in `env`.
-pub(crate) fn allow_insecure_http(env: &impl EnvSource) -> bool {
-    truthy_var(env, ALLOW_INSECURE_HTTP_ENV)
-}
 
 /// Checks an instance URL and returns it as the `url` crate normalises it,
 /// without trailing slashes: the form requests are built from.
@@ -222,7 +214,6 @@ fn is_loopback(host: &Host<&str>) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::test_support::env::MapEnv;
 
     fn ok(raw: &str) -> String {
         validate_instance_url(raw, false).unwrap()
@@ -414,19 +405,5 @@ mod tests {
         }
         // A name that merely starts with localhost is not loopback.
         assert!(err("http://localhost.example.com", false).contains("unencrypted"));
-    }
-
-    #[test]
-    fn opt_in_is_read_as_a_boolean() {
-        assert!(!allow_insecure_http(&MapEnv::new()));
-        assert!(allow_insecure_http(
-            &MapEnv::new().with(ALLOW_INSECURE_HTTP_ENV, "1")
-        ));
-        assert!(allow_insecure_http(
-            &MapEnv::new().with(ALLOW_INSECURE_HTTP_ENV, "true")
-        ));
-        assert!(!allow_insecure_http(
-            &MapEnv::new().with(ALLOW_INSECURE_HTTP_ENV, "0")
-        ));
     }
 }

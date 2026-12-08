@@ -10,7 +10,7 @@
 /// resolution depends on it (`dirs::home_dir()` /
 /// `Settings::get_settings_path()`).
 ///
-/// Every HOME-mutating test-support module (Atlassian, Datadog, the
+/// Every HOME-mutating test-support module (Datadog, the
 /// `ai_chat`/`cli::ai::chat` provider tests, …) aliases this **one** static
 /// rather than declaring its own `Mutex<()>`. Independent per-module mutexes
 /// provide no mutual exclusion against each other — each only serialises its
@@ -181,85 +181,6 @@ pub(crate) mod env {
         }
         let path = path.to_str().unwrap().to_string();
         (dir, path)
-    }
-}
-
-pub(crate) mod atlassian_env {
-    //! In-process Atlassian env-var guard for tests that drive
-    //! `cli::atlassian::helpers::create_client()` end-to-end.
-    //!
-    //! Mirrors `tests/mcp_integration_test.rs::AtlassianEnvGuard` (which lives
-    //! in a *separate* integration-test process and so keeps its own lock).
-    //! Within the lib-test process every guard that mutates the Atlassian
-    //! credential env vars **must serialise on the one canonical mutex**
-    //! [`crate::atlassian::auth::test_util::AUTH_ENV_MUTEX`] — independent
-    //! mutexes over the same process-global vars provide no mutual exclusion
-    //! and caused the flaky env race in issue #950.
-    //!
-    //! This is transitional scaffolding: as the remaining `*Command` tests
-    //! migrate to the [`create_client_from`] dependency-injection seam (and
-    //! stop mutating env entirely), their use of this guard — and eventually
-    //! the guard itself — can be removed.
-    //!
-    //! [`create_client_from`]: crate::cli::atlassian::helpers::create_client_from
-    use std::sync::MutexGuard;
-
-    pub(crate) struct AtlassianEnvGuard {
-        _guard: MutexGuard<'static, ()>,
-        prev_home: Option<String>,
-        prev_xdg: Option<String>,
-        prev_url: Option<String>,
-        prev_email: Option<String>,
-        prev_token: Option<String>,
-        _tmp: tempfile::TempDir,
-    }
-
-    impl AtlassianEnvGuard {
-        /// Repoints HOME at an empty tempdir and sets the Atlassian env
-        /// vars so `create_client()` produces a client targeting the
-        /// supplied URL with the supplied credentials.
-        pub(crate) fn new(instance_url: &str, email: &str, token: &str) -> Self {
-            let guard = crate::atlassian::auth::test_util::AUTH_ENV_MUTEX
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let tmp = tempfile::tempdir().unwrap();
-            let prev_home = std::env::var("HOME").ok();
-            let prev_xdg = std::env::var("XDG_CONFIG_HOME").ok();
-            let prev_url = std::env::var("ATLASSIAN_INSTANCE_URL").ok();
-            let prev_email = std::env::var("ATLASSIAN_EMAIL").ok();
-            let prev_token = std::env::var("ATLASSIAN_API_TOKEN").ok();
-            std::env::set_var("HOME", tmp.path());
-            std::env::set_var("XDG_CONFIG_HOME", tmp.path().join("xdg"));
-            std::env::set_var("ATLASSIAN_INSTANCE_URL", instance_url);
-            std::env::set_var("ATLASSIAN_EMAIL", email);
-            std::env::set_var("ATLASSIAN_API_TOKEN", token);
-            Self {
-                _guard: guard,
-                prev_home,
-                prev_xdg,
-                prev_url,
-                prev_email,
-                prev_token,
-                _tmp: tmp,
-            }
-        }
-    }
-
-    impl Drop for AtlassianEnvGuard {
-        fn drop(&mut self) {
-            restore("HOME", self.prev_home.as_deref());
-            restore("XDG_CONFIG_HOME", self.prev_xdg.as_deref());
-            restore("ATLASSIAN_INSTANCE_URL", self.prev_url.as_deref());
-            restore("ATLASSIAN_EMAIL", self.prev_email.as_deref());
-            restore("ATLASSIAN_API_TOKEN", self.prev_token.as_deref());
-        }
-    }
-
-    fn restore(key: &str, prev: Option<&str>) {
-        match prev {
-            Some(v) => std::env::set_var(key, v),
-            None => std::env::remove_var(key),
-        }
     }
 }
 

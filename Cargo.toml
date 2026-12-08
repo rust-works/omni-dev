@@ -4,7 +4,7 @@ version = "0.48.0"
 edition = "2021"
 authors = ["John Ky <newhoggy@gmail.com>"]
 license = "BSD-3-Clause"
-description = "AI-powered git commit rewriter, PR generator, and MCP server for Jira, Confluence, and Datadog."
+description = "AI-powered git commit rewriter, PR generator, and MCP server for git and Datadog."
 repository = "https://github.com/rust-works/omni-dev"
 homepage = "https://github.com/rust-works/omni-dev"
 documentation = "https://docs.rs/omni-dev"
@@ -60,7 +60,7 @@ tempfile = "3.27"
 # Windows) for request_log.rs's audit-file collision guard (issue #1694) —
 # already in the dependency graph transitively via `walkdir`.
 same-file = "1.0"
-reqwest = { version = "0.13", features = ["form", "json", "multipart", "stream"] }
+reqwest = { version = "0.13", features = ["json", "stream"] }
 tokio = { version = "1.52", features = ["full"] }
 axum = "0.8"
 tokio-tungstenite = "0.30"
@@ -107,11 +107,8 @@ futures = "0.3"
 # (RUSTSEC-2026-0543, #2257); nothing here uses rmcp's chrono-typed fields.
 rmcp = { version = "3.12", default-features = false, features = ["base64", "macros", "server", "transport-io"], optional = true }
 schemars = "1.2"
-similar = "3.1"
-tokio-util = { version = "0.7", features = ["codec", "io"] }
-mime_guess = "2"
+tokio-util = { version = "0.7", features = ["codec"] }
 flate2 = "1"
-tar = "0.4"
 sha2 = "0.11"
 # RSA signing for Snowflake key-pair (RS256) JWT auth. Already in the tree via
 # rustls; a direct dep pins it. Deliberately not the `rsa` crate (RUSTSEC-2023-0071
@@ -197,18 +194,8 @@ path = "src/mcp_server.rs"
 required-features = ["mcp"]
 
 [[bin]]
-name = "adf-schema-drift"
-path = "src/bin/adf_schema_drift.rs"
-required-features = []
-
-[[bin]]
 name = "anthropic-api-drift"
 path = "src/bin/anthropic_api_drift.rs"
-required-features = []
-
-[[bin]]
-name = "adf-schema-codegen"
-path = "src/bin/adf_schema_codegen.rs"
 required-features = []
 
 [lints.rust]

@@ -1,5 +1,5 @@
 //! `omni-dev resources` — embedded reference content (specs, etc.) shared
-//! with the MCP `omni-dev://specs/{name}` resource family.
+//! with the MCP `omni-dev://` resource family.
 
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
@@ -26,8 +26,8 @@ pub enum ResourcesSubcommands {
 /// `omni-dev resources show <id>`.
 #[derive(Parser)]
 pub struct ShowCommand {
-    /// Resource id. Accepts `specs/jfm` or `omni-dev://specs/jfm` (the
-    /// `omni-dev://` scheme is stripped before lookup).
+    /// Resource id (an optional `omni-dev://` scheme prefix is stripped before
+    /// lookup).
     pub id: String,
 }
 
@@ -49,19 +49,25 @@ impl ShowCommand {
     /// Executes `resources show`.
     pub fn execute(self) -> Result<()> {
         let canonical = normalize_id(&self.id);
-        match resources::get(canonical) {
-            Some(r) => {
-                // Raw content only — no header. `print!` (not `println!`) so a
-                // trailing newline is not appended to content that may not
-                // have one.
-                print!("{}", r.content);
-                Ok(())
+        if let Some(r) = resources::get(canonical) {
+            // Raw content only — no header. `print!` (not `println!`) so a
+            // trailing newline is not appended to content that may not
+            // have one.
+            print!("{}", r.content);
+            Ok(())
+        } else {
+            let known = resources::known_ids_csv();
+            if known.is_empty() {
+                Err(anyhow!(
+                    "unknown resource `{id}` (no embedded resources are registered)",
+                    id = self.id,
+                ))
+            } else {
+                Err(anyhow!(
+                    "unknown resource `{id}`; known: {known}",
+                    id = self.id,
+                ))
             }
-            None => Err(anyhow!(
-                "unknown resource `{id}`; known: {known}",
-                id = self.id,
-                known = resources::known_ids_csv(),
-            )),
         }
     }
 }
@@ -90,34 +96,33 @@ mod tests {
 
     #[test]
     fn normalize_id_strips_scheme() {
-        assert_eq!(normalize_id("omni-dev://specs/jfm"), "specs/jfm");
+        assert_eq!(normalize_id("omni-dev://specs/example"), "specs/example");
     }
 
     #[test]
     fn normalize_id_passes_through_plain() {
-        assert_eq!(normalize_id("specs/jfm"), "specs/jfm");
+        assert_eq!(normalize_id("specs/example"), "specs/example");
     }
 
     #[test]
     fn normalize_id_strips_only_one_scheme() {
         // `strip_prefix` removes at most one occurrence.
         assert_eq!(
-            normalize_id("omni-dev://omni-dev://specs/jfm"),
-            "omni-dev://specs/jfm"
+            normalize_id("omni-dev://omni-dev://specs/example"),
+            "omni-dev://specs/example"
         );
     }
 
     #[test]
     fn normalize_id_does_not_strip_other_schemes() {
-        assert_eq!(normalize_id("jira://issue/X-1"), "jira://issue/X-1");
         assert_eq!(
-            normalize_id("confluence://page/12345"),
-            "confluence://page/12345"
+            normalize_id("https://example.com/a"),
+            "https://example.com/a"
         );
     }
 
     #[test]
-    fn show_unknown_id_errors_with_known_list() {
+    fn show_unknown_id_errors() {
         let cmd = ShowCommand {
             id: "specs/does-not-exist".into(),
         };
@@ -127,16 +132,20 @@ mod tests {
             chain.contains("unknown resource"),
             "missing prefix: {chain}"
         );
-        assert!(chain.contains("specs/jfm"), "known list missing: {chain}");
+    }
+
+    #[test]
+    fn list_command_succeeds() {
+        ListCommand {}.execute().unwrap();
     }
 
     #[test]
     fn clap_parses_show_command() {
-        let cli = Cli::try_parse_from(["omni-dev", "resources", "show", "specs/jfm"]).unwrap();
+        let cli = Cli::try_parse_from(["omni-dev", "resources", "show", "specs/example"]).unwrap();
         match cli.command {
             Commands::Resources(ResourcesCommand {
                 command: ResourcesSubcommands::Show(c),
-            }) => assert_eq!(c.id, "specs/jfm"),
+            }) => assert_eq!(c.id, "specs/example"),
             _ => panic!("expected resources show"),
         }
     }
@@ -155,11 +164,12 @@ mod tests {
     #[test]
     fn clap_parses_show_with_omni_dev_uri() {
         let cli =
-            Cli::try_parse_from(["omni-dev", "resources", "show", "omni-dev://specs/jfm"]).unwrap();
+            Cli::try_parse_from(["omni-dev", "resources", "show", "omni-dev://specs/example"])
+                .unwrap();
         match cli.command {
             Commands::Resources(ResourcesCommand {
                 command: ResourcesSubcommands::Show(c),
-            }) => assert_eq!(c.id, "omni-dev://specs/jfm"),
+            }) => assert_eq!(c.id, "omni-dev://specs/example"),
             _ => panic!("expected resources show"),
         }
     }

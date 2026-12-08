@@ -1373,12 +1373,12 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Atlassian(AtlassianCommand {
-                command: AtlassianSubcommands::Migrate(MigrateCommand {
+                command: Some(AtlassianSubcommands::Migrate(MigrateCommand {
                     command: MigrateSubcommands::Secrets(SecretsCommand {
                         force: true,
                         dry_run: true,
                     }),
-                }),
+                })),
             })
         ));
     }
