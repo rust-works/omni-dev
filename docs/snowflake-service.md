@@ -174,7 +174,7 @@ output to a file instead of stdout (for any `-o` format).
 
 Account, user, and default context resolve **in the client invocation** — env
 var first, then `~/.omni-dev/settings.json`, honouring `--profile` /
-`OMNI_DEV_PROFILE` (the Atlassian credential pattern) — and the resolved values
+`OMNI_DEV_PROFILE` (the standard credential pattern) — and the resolved values
 are sent with each query. Explicit flags override the resolution. The daemon
 also resolves the same variables once at startup, but only as a **fallback**
 for requests that omit a field (e.g. clients speaking the socket protocol

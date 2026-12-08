@@ -18,7 +18,7 @@ which tags apply to the changes and search this file for those tags. Each rule h
 | Adding or changing error handling                | `error-handling`                         |
 | Creating or restructuring a module/file          | `module-organization`, `naming`          |
 | Writing or updating tests                        | `testing`                                |
-| Adding a new Atlassian API client method         | `testing`, `api-design`                  |
+| Adding a new HTTP API client method              | `testing`, `api-design`                  |
 | Adding a new CLI command                         | `testing`, `module-organization`         |
 | Changing visibility (`pub`, `pub(crate)`)        | `api-design`, `module-organization`      |
 | Adding constants or replacing magic values       | `code-style`, `naming`                   |
@@ -1245,35 +1245,12 @@ tests using `wiremock::MockServer`. At minimum, cover three cases:
 3. **API error** — return a non-success status code (e.g., 404, 403) and assert the
    error is propagated with the status code in the message.
 
-Follow the existing test pattern in `client.rs`:
-
-```rust
-#[tokio::test]
-async fn get_watchers_success() {
-    let server = wiremock::MockServer::start().await;
-
-    wiremock::Mock::given(wiremock::matchers::method("GET"))
-        .and(wiremock::matchers::path("/rest/api/3/issue/PROJ-1/watchers"))
-        .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "watchCount": 1,
-                "watchers": [{"accountId": "abc123", "displayName": "Alice"}]
-            })),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let client = AtlassianClient::new(&server.uri(), "user@test.com", "token").unwrap();
-    let result = client.get_watchers("PROJ-1").await.unwrap();
-    assert_eq!(result.watchers.len(), 1);
-}
-```
+Follow the existing test pattern in `src/datadog/client.rs` (constructing the client against `server.uri()` and asserting parsed fields and error status propagation).
 
 ### Motivation
 
-Client methods are the project's primary integration boundary with the Atlassian REST
-API. Wiremock tests verify request construction (method, path, query params, body) and
+Client methods are the project's primary integration boundary with external REST
+APIs. Wiremock tests verify request construction (method, path, query params, body) and
 response parsing without hitting a live API. Skipping these tests leaves the entire
 HTTP layer uncovered, which CI coverage checks will flag as a patch coverage gap.
 
@@ -1291,14 +1268,14 @@ Adding or modifying a CLI command that wraps an HTTP or daemon client (e.g. unde
 
 `create_client()` reads credentials from the environment, making any code after it
 unreachable in unit tests. When an `execute` method contains **non-trivial logic** beyond
-`create_client()`, extract that logic into a standalone `run_*` function that accepts an
-`&AtlassianClient` (or the relevant API wrapper) so it can be tested with wiremock.
+`create_client()`, extract that logic into a standalone `run_*` function that accepts the
+client by reference so it can be tested with wiremock.
 
 **Extract when** the `execute` body contains any of:
 
 - Multi-step orchestration (e.g., fetch → resolve → mutate → confirm).
-- Branching or validation on user input (e.g., resolving a transition by name/ID,
-  parsing and validating issue keys, confirmation prompts).
+- Branching or validation on user input (e.g., resolving identifiers, parsing queries,
+  formatting output).
 - Logic that combines results from multiple API calls.
 
 ```rust
@@ -1383,10 +1360,10 @@ Adding or modifying MCP tools, resources, or supporting types under `src/mcp/`.
    in `tokio::task::spawn_blocking` — the MCP transport loop is async, and
    blocking it stalls every in-flight request.
 
-5. **Output format.** YAML for repository/commit analysis (matches the CLI),
-   markdown for rendered prose (JIRA/Confluence JFM), JSON for raw
-   structured payloads (ADF). Advertise the MIME type on resources so
-   clients can route output appropriately.
+5. **Output format.** YAML for structured tool responses (matches the CLI's
+   `-o yaml`), markdown for rendered prose/specs, JSON for raw structured
+   payloads. Advertise the MIME type on resources so clients can route output
+   appropriately.
 
 6. **Resource URIs.** New URI templates must round-trip through
    [`ResourceUri::parse`](../src/mcp/resources.rs) with a dedicated unit
@@ -1538,24 +1515,24 @@ The reference exemplars are the
    two must stay in lock-step. A tool with no CLI equivalent (or an MCP-only
    parameter like `ai_chat`'s `system_prompt` override) says so explicitly.
 3. **"When to use vs `<sibling>`"** wherever two tools overlap or could be
-   confused (e.g. updating a body via `jira_write` vs setting hierarchy via
-   `jira_link_parent`; `jira_link_create` vs `jira_link_parent`). One sentence
-   pointing at the sibling and when to prefer it.
-4. **A concrete example in the tool text**, not only on fields — a real key
-   (`PROJ-123`), a real enum value, or a one-line call shape. Surface the
+   confused (e.g. `datadog_monitor_list` vs `datadog_monitor_search`, or
+   `git_twiddle_commits` vs `git_amend_commits`). One sentence pointing at the
+   sibling and when to prefer it.
+4. **A concrete example in the tool text**, not only on fields — a real ref
+   (`HEAD~3..HEAD`), a real enum value, or a one-line call shape. Surface the
    single most error-prone value at the tool level the agent skims first.
 5. **Mutating/destructive affordances.** State any `dry_run`, `confirm`, or
-   preflight behaviour and its default (e.g. "Set `dry_run = true` to return
-   the would-be request without sending it"; "Requires `confirm: true`").
+   preflight behaviour and its default (e.g. "Set `dry_run = true` to preview
+   without mutating").
 
 **Per-parameter doc comment:**
 
-6. **A concrete example value** — ``e.g. `PROJ-123` ``, ``e.g. `2025-01-31` ``,
-   ``e.g. `Blocks` ``.
+6. **A concrete example value** — ``e.g. `HEAD~3..HEAD` ``, ``e.g. `2025-01-31` ``,
+   ``e.g. `env:prod` ``.
 7. **Allowed values for enums / closed sets** spelled out
-   (``one of `future`, `active`, `closed` ``) — don't make the agent guess.
-8. **Expected wire format** — JFM markdown vs ADF JSON, `YYYY-MM-DD`, JIRA
-   duration (`2h 30m`), Atlassian `accountId` vs display name, JQL/CQL.
+   (``one of `oneline`, `json`, `full` ``) — don't make the agent guess.
+8. **Expected wire format** — RFC 3339 timestamps, relative durations (`15m`,
+   `2h`), git commit ranges, Datadog query syntax.
 9. **Directional / order-dependent semantics spelled out** — never "source" /
    "target" alone. Name which end is which, with an example: *"Source (inward)
    issue — for `Blocks`, the issue doing the blocking."* This is the #1054
