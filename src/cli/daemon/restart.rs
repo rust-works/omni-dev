@@ -286,27 +286,25 @@ mod tests {
 
     #[tokio::test]
     async fn restart_stops_empty_selection_daemon_and_refuses_to_relaunch_as_all() {
-        use crate::daemon::registry::ServiceRegistry;
-        use crate::daemon::server::DaemonOptions;
-
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let mut registry = ServiceRegistry::new();
-        registry.set_hosts_all(false);
-        let server_socket = socket.clone();
-        let handle = tokio::spawn(async move {
-            server::run(
-                registry,
-                DaemonOptions {
-                    socket_path: server_socket,
-                },
-            )
-            .await
-        });
-        control::wait_until_ready(&socket).await.unwrap();
+        // Use `fake_daemon_replies` rather than `server::run` so we never call
+        // `bind_private` (which mutates the process-global umask and races
+        // parallel unit tests creating tempdirs, #1017).
+        let (_dir, socket, handle) = crate::daemon::testutil::fake_daemon_replies(vec![
+            serde_json::json!({
+                "ok": true,
+                "payload": {
+                    "services": [
+                        { "name": "anthropic-gateway", "healthy": true, "summary": "", "detail": null },
+                        { "name": "github", "healthy": true, "summary": "", "detail": null }
+                    ],
+                    "hosts_all": false
+                }
+            }),
+            serde_json::json!({ "ok": true, "payload": null }),
+        ]);
 
         let err = RestartCommand {
-            socket: Some(socket.clone()),
+            socket: Some(socket),
             services: vec![],
         }
         .execute()
@@ -315,7 +313,7 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("anthropic-gateway"), "{msg}");
         assert!(msg.contains("airmate"), "{msg}");
-        // The old daemon was shut down cleanly instead of being relaunched as `All`.
-        handle.await.unwrap().unwrap();
+        // Both `status` and `shutdown` completed and the daemon was not relaunched.
+        handle.await.unwrap();
     }
 }
