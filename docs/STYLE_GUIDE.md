@@ -1511,7 +1511,7 @@ The reference exemplars are the
    equivalent subcommand: ``Mirrors `omni-dev <subcommand>`.`` The clap
    subcommand's doc comment carries the reverse, ending with
    ``(mirrors the `<tool_name>` MCP tool)`` (see
-   [src/cli/ai/jev/](../src/cli/ai/jev/)). The
+   [src/cli/git.rs](../src/cli/git.rs)). The
    two must stay in lock-step. A tool with no CLI equivalent (or an MCP-only
    parameter like `ai_chat`'s `system_prompt` override) says so explicitly.
 3. **"When to use vs `<sibling>`"** wherever two tools overlap or could be

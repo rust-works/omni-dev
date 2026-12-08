@@ -104,8 +104,8 @@ SNOWFLAKE_TOKEN_COMMAND='/usr/bin/pass show omni-dev/snowflake-token'
   share a single run. `OMNI_DEV_SECRET_COMMAND_TTL_SECS=0` turns the cache off
   (and prompts on every resolution); a rotated secret is picked up within the TTL.
   A failure is never cached.
-- **`auth status`** reports a secret as configured when `NAME_COMMAND` is set,
-  without running it.
+- **Presence checks** (`secret_var_is_set`) report a secret as configured when
+  `NAME_COMMAND` is set, without running it.
 
 ## In settings.json
 
@@ -118,16 +118,13 @@ The daemon does not inherit your shell, so this is where its secrets belong.
 cannot supply a command. It does mean a command in that file runs whenever a
 command needs the secret; keep the file `0600`, as omni-dev writes it.
 
-## Logging in
+## Writing settings.json programmatically
 
-`auth login` writes the new credential to settings.json as plaintext, which
-would replace your store. So when the map it would write to holds a
-`NAME_COMMAND` for a secret it would write, it **refuses**, before opening a
-browser or writing anything, and tells you which one. A `NAME_COMMAND` exported
-in your environment is refused too, because it would shadow the saved value.
-A login that skips command-fetched secrets is a possible follow-up. Store the new value in
-your store (or remove the `_COMMAND` line) and run the command again. `auth
-logout` removes the `NAME`, `NAME_FILE` and `NAME_COMMAND` entries.
+`Settings::upsert_env_vars_in` refuses to overwrite a `NAME_COMMAND` entry
+(or write a plaintext value while `NAME_COMMAND` is exported in your
+environment), so a helper cannot silently replace a secret manager with
+plaintext. `Settings::remove_env_vars_in` removes `NAME`, `NAME_FILE`, and
+`NAME_COMMAND` together.
 
 ## Not covered yet
 
