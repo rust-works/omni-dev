@@ -63,9 +63,7 @@ pub(crate) struct ResponseFormatField {
 
 impl ResponseFormatField {
     /// The `json_schema` envelope for `schema`, with the request-ignored
-    /// `name` label OpenAI requires. Shared with the Anthropic gateway's
-    /// `output_config.format` translation (#2226) so the two never disagree
-    /// about the wire shape.
+    /// `name` label OpenAI requires.
     pub(crate) fn json_schema(schema: serde_json::Value, strict: bool) -> Self {
         Self {
             kind: "json_schema",
