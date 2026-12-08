@@ -12,9 +12,9 @@ scopes:
     examples: ["atlassian: update migrate secrets validation", "atlassian: clarify jiraiya moved notice"]
     file_patterns: ["src/atlassian.rs", "src/atlassian/auth.rs", "src/atlassian/instance_url.rs", "src/atlassian/migrate.rs", "src/cli/atlassian.rs", "src/cli/atlassian/migrate.rs"]
   - name: "datadog"
-    description: "Datadog monitoring integration and REST API client"
-    examples: ["datadog: add get_parsed to DatadogClient", "datadog: implement monitor search"]
-    file_patterns: ["src/datadog.rs", "src/datadog/**", "src/cli/datadog.rs", "src/cli/datadog/**"]
+    description: "Datadog removed-command notice pointing to pup"
+    examples: ["datadog: clarify pup removal notice"]
+    file_patterns: ["src/cli/datadog.rs"]
   - name: "jev"
     description: "TypeSafe Jev System One API client and CLI surface"
     examples: ["jev: add system-one REST client", "jev: implement choice/score/noul commands"]
