@@ -29,7 +29,7 @@ pub struct RestartCommand {
 
     /// Re-bake this comma-separated subset of services (default: preserve
     /// whatever the running daemon currently hosts). Values: browser-bridge,
-    /// snowflake, worktrees, sessions, anthropic-gateway.
+    /// snowflake, worktrees, sessions.
     #[arg(long, value_name = "SVC", value_delimiter = ',')]
     pub services: Vec<DaemonServiceKind>,
 }
@@ -37,6 +37,12 @@ pub struct RestartCommand {
 impl RestartCommand {
     /// Executes the restart command.
     pub async fn execute(self) -> Result<()> {
+        // Validate an explicit `--services` flag before stopping any running
+        // daemon so `--services anthropic-gateway` fails fast without taking a
+        // live daemon down (#2302).
+        if !self.services.is_empty() {
+            ServiceSelection::resolve(&self.services, None).ensure_launchable()?;
+        }
         let socket_path = server::resolve_socket(self.socket)?;
         let client = DaemonClient::new(&socket_path);
         // Read the current status *before* shutdown so an omitted `--services`
@@ -72,6 +78,7 @@ impl RestartCommand {
             control::wait_until_down(&socket_path).await?;
         }
         let services = resolve_services(&self.services, running.as_ref());
+        services.ensure_launchable()?;
         // On macOS `launch` re-bootstraps via `install_and_load`, which already
         // boots out any prior agent before bootstrapping. Do *not* boot out
         // separately first: that would unregister auto-start in a window where a
@@ -233,25 +240,24 @@ mod tests {
     }
 
     #[test]
-    fn a_reported_subset_is_preserved_even_without_the_gateway() {
-        let mut running = report(&[
-            "browser-bridge",
-            "snowflake",
-            "worktrees",
-            "sessions",
-            "github",
-        ]);
+    fn a_reported_subset_is_preserved_and_gateway_only_becomes_none() {
+        let mut running = report(&["worktrees", "sessions", "github"]);
         running.hosts_all = Some(false);
         assert_eq!(
             resolve_services(&[], Some(&running)),
             ServiceSelection::Only(vec![
-                DaemonServiceKind::Bridge,
-                DaemonServiceKind::Snowflake,
                 DaemonServiceKind::Worktrees,
                 DaemonServiceKind::Sessions,
             ])
         );
         running.hosts_all = Some(true);
         assert_eq!(resolve_services(&[], Some(&running)), ServiceSelection::All);
+
+        let mut gateway_only = report(&["anthropic-gateway", "github"]);
+        gateway_only.hosts_all = Some(false);
+        assert_eq!(
+            resolve_services(&[], Some(&gateway_only)),
+            ServiceSelection::None
+        );
     }
 }

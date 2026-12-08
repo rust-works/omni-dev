@@ -69,6 +69,7 @@ pub(super) fn launch(socket: &Path, services: &ServiceSelection) -> Result<()> {
 /// it does not restart the daemon at login (#1174).
 #[cfg(not(target_os = "macos"))]
 fn spawn_detached(socket: &Path, services: &ServiceSelection) -> Result<()> {
+    services.ensure_launchable()?;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 

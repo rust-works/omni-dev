@@ -28,7 +28,7 @@ pub struct StartCommand {
     /// Host only this comma-separated subset of services (default: all), baked
     /// into the generated launchd plist / systemd unit so it survives the
     /// service-manager exec. Overrides `OMNI_DEV_DAEMON_SERVICES`. Values:
-    /// browser-bridge, snowflake, worktrees, sessions, anthropic-gateway.
+    /// browser-bridge, snowflake, worktrees, sessions.
     #[arg(long, value_name = "SVC", value_delimiter = ',')]
     pub services: Vec<DaemonServiceKind>,
 }
@@ -42,6 +42,7 @@ impl StartCommand {
             return Ok(());
         }
         let services = ServiceSelection::from_flag_or_env(&self.services);
+        services.ensure_launchable()?;
         control::launch(&socket_path, &services)?;
         control::wait_until_ready(&socket_path).await?;
         println!("daemon started (socket {})", socket_path.display());

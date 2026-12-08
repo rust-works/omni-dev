@@ -79,8 +79,6 @@ use server::DaemonOptions;
 #[cfg(unix)]
 use services::bridge::BridgeService;
 #[cfg(unix)]
-use services::gateway::GatewayService;
-#[cfg(unix)]
 use services::github_counters::GithubCountersService;
 #[cfg(unix)]
 use services::sessions::SessionsService;
@@ -197,12 +195,6 @@ pub async fn build_default_registry(
         sessions.start_watcher();
         registry.register(Arc::new(sessions));
     }
-    if services.includes(DaemonServiceKind::Gateway) {
-        // The Anthropic Messages gateway (#2226). Binds only when an upstream is
-        // configured, and a configuration error leaves it unhealthy rather than
-        // failing the daemon.
-        registry.register(Arc::new(GatewayService::start()));
-    }
     // Periodically log a summary of the GitHub API-call counters (#1387): once
     // ~5s after boot, every 10 minutes, and once on shutdown. Best-effort, no
     // network: each summary reads only the request-log records appended since the
@@ -267,6 +259,27 @@ mod tests {
         // one of the selectable kinds, so it rides along in any subset.
         let names: Vec<_> = registry.services().iter().map(|s| s.name()).collect();
         assert_eq!(names, vec![services::snowflake::SERVICE_NAME, "github"]);
+        assert_eq!(registry.hosts_all(), Some(false));
+    }
+
+    /// A `ServiceSelection::None` (e.g. an installed unit still passing
+    /// `--services anthropic-gateway`) registers no selectable services — only
+    /// the always-on `github` counter logger — and marks `hosts_all = false`
+    /// (#2302).
+    #[tokio::test]
+    async fn build_default_registry_hosts_no_selectable_services_for_none() {
+        let registry = build_default_registry(
+            BridgeConfig::default(),
+            None,
+            PathBuf::from("/nonexistent/bridge.token"),
+            Path::new("/nonexistent/daemon.sock"),
+            &ServiceSelection::None,
+        )
+        .await
+        .expect("a None selection builds without starting any selectable service");
+
+        let names: Vec<_> = registry.services().iter().map(|s| s.name()).collect();
+        assert_eq!(names, vec!["github"]);
         assert_eq!(registry.hosts_all(), Some(false));
     }
 }

@@ -177,16 +177,21 @@ impl Cli {
     /// Executes the CLI command.
     pub async fn execute(self) -> Result<()> {
         // Bare `omni-dev atlassian`, the removed Atlassian subcommands
-        // (`jira`, `confluence`, `convert`, `auth`), and every `omni-dev
-        // datadog` invocation only print a removal/migration notice and never
-        // read settings; bypass profile propagation and validation so
-        // `--profile` or `OMNI_DEV_PROFILE` never shadows the notice
-        // (#2298, #2300).
+        // (`jira`, `confluence`, `convert`, `auth`), every `omni-dev datadog`
+        // invocation, and every `omni-dev ai gateway` invocation only print a
+        // removal/migration notice and never read settings; bypass profile
+        // propagation and validation so `--profile` or `OMNI_DEV_PROFILE`
+        // never shadows the notice (#2298, #2300, #2302).
         if matches!(
             &self.command,
             Commands::Atlassian(cmd) if cmd.is_moved_notice()
-        ) || matches!(&self.command, Commands::Datadog(_))
-        {
+        ) || matches!(
+            &self.command,
+            Commands::Datadog(_)
+                | Commands::Ai(ai::AiCommand {
+                    command: ai::AiSubcommands::Gateway(_),
+                })
+        ) {
             return self.command.dispatch().await;
         }
 

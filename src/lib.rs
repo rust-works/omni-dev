@@ -43,7 +43,6 @@ pub mod claude;
 pub mod cli;
 pub mod daemon;
 pub mod data;
-pub mod gateway;
 pub mod git;
 pub mod github_issues;
 pub mod github_metrics;

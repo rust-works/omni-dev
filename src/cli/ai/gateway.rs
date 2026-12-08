@@ -1,265 +1,241 @@
-//! `omni-dev ai gateway` — the Anthropic Messages gateway (#2226).
+//! Anthropic gateway CLI stub pointing to `airmate`.
 //!
-//! `serve` runs [`crate::gateway::GatewayServer`] in the foreground (the
-//! daemon's `anthropic-gateway` service hosts the same server); `env` prints
-//! the `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` a client needs; `fields`
-//! prints the field policy. See `docs/anthropic-gateway.md`.
+//! The Anthropic Messages gateway has been removed from omni-dev in favour of
+//! [airmate](https://github.com/rust-works/airmate) (#2302). `omni-dev ai
+//! gateway` and hidden stubs for `serve`, `env`, and `fields` accept any
+//! arguments or flags and exit non-zero with a stderr-only pointer to
+//! `airmate`, leaving stdout empty so an existing
+//! `eval "$(omni-dev ai gateway env)"` evaluates nothing.
 
-use std::io::Write;
+use anyhow::{bail, Result};
+use clap::{Parser, Subcommand};
 
-use anyhow::Result;
-use clap::{Parser, Subcommand, ValueEnum};
-use serde_json::json;
+/// Short one-line summary for `omni-dev ai --help` and `-h`.
+pub const REMOVED_ABOUT: &str =
+    "The Anthropic gateway has been removed from omni-dev. Use airmate instead: \
+     https://github.com/rust-works/airmate";
 
-use crate::gateway::config::{port_from_env, resolve_token, token_path};
-use crate::gateway::{
-    policy, ConfigOverrides, Flavor, GatewayConfig, GatewayServer, UpstreamProtocol,
-};
+/// Full notice printed by `omni-dev ai gateway`, `omni-dev ai gateway --help`,
+/// and any removed gateway subcommand.
+pub const REMOVED_NOTICE: &str = "\
+The Anthropic gateway has been removed from omni-dev.
+Use airmate instead:
+https://github.com/rust-works/airmate
 
-/// Anthropic Messages gateway in front of OpenAI-protocol upstreams.
+Install it with:
+  cargo install --git https://github.com/rust-works/airmate airmate";
+
+/// The Anthropic gateway has been removed from omni-dev.
 #[derive(Parser)]
 #[command(
-    long_about = "Anthropic Messages gateway in front of OpenAI-protocol upstreams.\n\nServes \
-`/v1/messages` (streaming and not), `/v1/messages/count_tokens` and `/v1/models` on \
-127.0.0.1, translating to an OpenAI Chat Completions or Responses upstream (OpenAI, Ollama, \
-LM Studio, vLLM, OpenRouter, Fireworks) or passing through to an Anthropic-compatible one. \
-Point Claude Code or an Anthropic SDK at it with the values `omni-dev ai gateway env` prints. \
-Configure the upstream with OMNI_DEV_GATEWAY_* variables (settings.json and --profile \
-apply); see docs/anthropic-gateway.md."
+    about = REMOVED_ABOUT,
+    long_about = REMOVED_NOTICE,
+    subcommand_precedence_over_arg = true,
+    args_conflicts_with_subcommands = true
 )]
 pub struct GatewayCommand {
+    /// Ignored; the Anthropic gateway has been removed in favour of `airmate`.
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        num_args = 0..,
+        hide = true
+    )]
+    args: Vec<String>,
+
     /// The gateway subcommand to execute.
     #[command(subcommand)]
-    pub command: GatewaySubcommands,
+    pub command: Option<GatewaySubcommands>,
 }
 
-/// Gateway subcommands.
+/// Arguments of a removed gateway subcommand.
+///
+/// Accepts and ignores every argument or flag (including `--help`) so every
+/// historical invocation prints [`REMOVED_NOTICE`] to stderr and exits
+/// non-zero instead of clap's "unrecognized subcommand".
+#[derive(Parser)]
+#[command(
+    disable_help_flag = true,
+    disable_help_subcommand = true,
+    ignore_errors = true
+)]
+pub struct RemovedSubcommand {
+    /// Ignored; the subcommand has been removed in favour of `airmate`.
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        num_args = 0..,
+        hide = true
+    )]
+    args: Vec<String>,
+}
+
+impl RemovedSubcommand {
+    /// Always fails with [`REMOVED_NOTICE`] (printed to stderr only).
+    fn execute(self) -> Result<()> {
+        bail!("{REMOVED_NOTICE}");
+    }
+}
+
+/// Removed gateway subcommands.
 #[derive(Subcommand)]
 pub enum GatewaySubcommands {
-    /// Runs the gateway in the foreground until interrupted.
-    Serve(ServeCommand),
-    /// Prints the environment a client needs to use the gateway.
-    Env(EnvCommand),
-    /// Prints how each Anthropic request field is handled.
-    Fields(FieldsCommand),
+    /// Removed in favour of `airmate`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Serve(RemovedSubcommand),
+    /// Removed in favour of `airmate`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Env(RemovedSubcommand),
+    /// Removed in favour of `airmate`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Fields(RemovedSubcommand),
 }
 
 impl GatewayCommand {
-    /// Executes the gateway command.
-    pub async fn execute(self) -> Result<()> {
+    /// Executes the gateway command, always failing with [`REMOVED_NOTICE`] so
+    /// the notice goes to stderr only and stdout stays empty.
+    pub fn execute(self) -> Result<()> {
         match self.command {
-            GatewaySubcommands::Serve(cmd) => cmd.execute().await,
-            GatewaySubcommands::Env(cmd) => cmd.execute(),
-            GatewaySubcommands::Fields(cmd) => cmd.execute(),
+            None => bail!("{REMOVED_NOTICE}"),
+            Some(
+                GatewaySubcommands::Serve(cmd)
+                | GatewaySubcommands::Env(cmd)
+                | GatewaySubcommands::Fields(cmd),
+            ) => cmd.execute(),
         }
     }
-}
-
-/// Runs the gateway in the foreground until interrupted.
-///
-/// Flags override the matching `OMNI_DEV_GATEWAY_*` variables. The gateway
-/// token is never taken from the command line: it comes from
-/// OMNI_DEV_GATEWAY_TOKEN (or its _FILE/_COMMAND companion), else the
-/// persisted token file.
-#[derive(Parser)]
-pub struct ServeCommand {
-    /// Port on 127.0.0.1 (`0` picks a free one). Default: OMNI_DEV_GATEWAY_PORT, else 9997.
-    #[arg(long)]
-    pub port: Option<u16>,
-
-    /// Upstream base URL, e.g. `https://api.fireworks.ai/inference` or `http://localhost:11434`.
-    #[arg(long, value_name = "URL")]
-    pub upstream_url: Option<String>,
-
-    /// Protocol the upstream speaks.
-    #[arg(long, value_enum)]
-    pub upstream_protocol: Option<UpstreamProtocol>,
-
-    /// Upstream provider family, for its quirks.
-    #[arg(long, value_enum)]
-    pub flavor: Option<Flavor>,
-
-    /// Default upstream model, used for client model names the map does not cover.
-    #[arg(long)]
-    pub model: Option<String>,
-
-    /// Model mapping `PATTERN=MODEL` (`*` globs, e.g. `claude-haiku-*=small`); repeatable.
-    #[arg(long = "map", value_name = "PATTERN=MODEL")]
-    pub model_map: Vec<String>,
-}
-
-impl ServeCommand {
-    fn overrides(&self) -> ConfigOverrides {
-        ConfigOverrides {
-            port: self.port,
-            upstream_url: self.upstream_url.clone(),
-            protocol: self.upstream_protocol,
-            flavor: self.flavor,
-            model: self.model.clone(),
-            model_map: self.model_map.clone(),
-        }
-    }
-
-    /// Executes the serve command.
-    pub async fn execute(self) -> Result<()> {
-        let config = GatewayConfig::from_env(&self.overrides())?;
-        let path = token_path()?;
-        let token = resolve_token(&path)?;
-        let summary = config.describe();
-        let server = GatewayServer::start(config, token)?;
-        eprintln!(
-            "omni-dev Anthropic gateway listening on {}\n  {summary}\n  token: OMNI_DEV_GATEWAY_TOKEN if set, else {}\n\
-             Run `omni-dev ai gateway env` for the client settings; Ctrl-C stops.",
-            GatewayConfig::base_url_for(server.port()),
-            path.display()
-        );
-        server.wait().await
-    }
-}
-
-/// The output format of `env`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
-pub enum EnvFormat {
-    /// `export NAME=value` lines for a POSIX shell.
-    #[default]
-    Shell,
-    /// A `{"env": {...}}` object for Claude Code's `settings.json`.
-    Json,
-}
-
-/// Prints the environment a client needs to use the gateway.
-///
-/// Prints `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (the gateway token,
-/// created on first use). Claude Code and the Anthropic SDKs read both.
-#[derive(Parser)]
-pub struct EnvCommand {
-    /// Port to print (default: OMNI_DEV_GATEWAY_PORT, else 9997).
-    #[arg(long)]
-    pub port: Option<u16>,
-
-    /// Output format.
-    #[arg(long, value_enum, default_value_t = EnvFormat::Shell)]
-    pub format: EnvFormat,
-}
-
-impl EnvCommand {
-    /// Executes the env command.
-    pub fn execute(self) -> Result<()> {
-        let env = crate::utils::settings::SettingsEnv::load();
-        let port = match self.port {
-            Some(port) => port,
-            None => port_from_env(&env)?,
-        };
-        let token = resolve_token(&token_path()?)?;
-        run_env(port, &token, self.format, &mut std::io::stdout().lock())
-    }
-}
-
-/// Writes the client environment for `port` and `token`.
-pub(crate) fn run_env(
-    port: u16,
-    token: &str,
-    format: EnvFormat,
-    out: &mut impl Write,
-) -> Result<()> {
-    let base_url = GatewayConfig::base_url_for(port);
-    match format {
-        EnvFormat::Shell => {
-            writeln!(out, "export ANTHROPIC_BASE_URL={base_url}")?;
-            writeln!(out, "export ANTHROPIC_AUTH_TOKEN={token}")?;
-        }
-        EnvFormat::Json => {
-            let value =
-                json!({"env": {"ANTHROPIC_BASE_URL": base_url, "ANTHROPIC_AUTH_TOKEN": token}});
-            writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
-        }
-    }
-    Ok(())
-}
-
-/// Prints how each Anthropic request field, content block, tool field, stop
-/// reason and stream delta is handled (translated, ignored or rejected).
-#[derive(Parser)]
-pub struct FieldsCommand {}
-
-impl FieldsCommand {
-    /// Executes the fields command.
-    pub fn execute(self) -> Result<()> {
-        run_fields(&mut std::io::stdout().lock())
-    }
-}
-
-/// Writes the field policy as Markdown.
-pub(crate) fn run_fields(out: &mut impl Write) -> Result<()> {
-    write!(out, "{}", policy::render_markdown())?;
-    Ok(())
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::test_support::env::MapEnv;
+    use crate::cli::ai::{AiCommand, AiSubcommands};
+    use crate::cli::{Cli, Commands};
+    use clap::CommandFactory;
+
+    fn parse(args: &[&str]) -> Cli {
+        let mut argv = vec!["omni-dev"];
+        argv.extend_from_slice(args);
+        Cli::try_parse_from(argv).unwrap()
+    }
+
+    #[tokio::test]
+    async fn bare_gateway_and_extra_args_fail_with_removed_notice() {
+        for args in [
+            &["ai", "gateway"][..],
+            &["ai", "gateway", "--port", "9997"][..],
+            &["ai", "gateway", "anything", "--flag", "val"][..],
+            &["--profile", "definitely-not-a-profile", "ai", "gateway"][..],
+            &[
+                "ai",
+                "gateway",
+                "--profile",
+                "definitely-not-a-profile",
+                "--port",
+                "9997",
+            ][..],
+        ] {
+            let cli = parse(args);
+            assert!(
+                matches!(
+                    cli.command,
+                    Commands::Ai(AiCommand {
+                        command: AiSubcommands::Gateway(GatewayCommand { command: None, .. })
+                    })
+                ),
+                "{args:?}"
+            );
+            let err = cli.execute().await.unwrap_err();
+            assert_eq!(err.to_string(), REMOVED_NOTICE, "{args:?}");
+        }
+    }
 
     #[test]
-    fn env_prints_shell_and_json() {
-        let mut shell = Vec::new();
-        run_env(9997, "tok", EnvFormat::Shell, &mut shell).unwrap();
-        assert_eq!(
-            String::from_utf8(shell).unwrap(),
-            "export ANTHROPIC_BASE_URL=http://127.0.0.1:9997\nexport ANTHROPIC_AUTH_TOKEN=tok\n"
+    fn help_shows_removed_notice_and_hides_all_removed_subcommands() {
+        let mut root = Cli::command();
+        let ai = root
+            .find_subcommand_mut("ai")
+            .expect("ai subcommand exists");
+        let sub = ai
+            .find_subcommand_mut("gateway")
+            .expect("gateway subcommand exists");
+        let long_help = sub.render_long_help().to_string();
+        assert!(long_help.contains("airmate"), "{long_help}");
+        assert!(
+            long_help.contains("https://github.com/rust-works/airmate"),
+            "{long_help}"
         );
-        let mut json_out = Vec::new();
-        run_env(1, "t", EnvFormat::Json, &mut json_out).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&json_out).unwrap();
-        assert_eq!(value["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:1");
-        assert_eq!(value["env"]["ANTHROPIC_AUTH_TOKEN"], "t");
+        assert!(
+            long_help.contains("cargo install --git https://github.com/rust-works/airmate airmate"),
+            "{long_help}"
+        );
+
+        for removed in ["serve", "env", "fields"] {
+            let hidden = sub
+                .find_subcommand_mut(removed)
+                .expect("hidden stub must be registered");
+            assert!(hidden.is_hide_set(), "`{removed}` must be hidden from help");
+            let hidden_help = hidden.render_long_help().to_string();
+            assert!(
+                hidden_help.contains("https://github.com/rust-works/airmate"),
+                "`{removed}` help missing URL: {hidden_help}"
+            );
+        }
     }
 
-    #[test]
-    fn fields_prints_the_policy() {
-        let mut out = Vec::new();
-        run_fields(&mut out).unwrap();
-        let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("| `container` | rejected |"));
-        assert!(text.contains("#### Content blocks"));
-    }
-
-    #[test]
-    fn serve_flags_become_overrides() {
-        let cmd = ServeCommand::try_parse_from([
-            "serve",
-            "--port",
-            "0",
-            "--upstream-url",
-            "http://localhost:11434",
-            "--upstream-protocol",
-            "responses",
-            "--flavor",
-            "openai",
-            "--model",
-            "m",
-            "--map",
-            "a=b",
-            "--map",
-            "c=d",
-        ])
-        .unwrap();
-        let overrides = cmd.overrides();
-        assert_eq!(overrides.port, Some(0));
-        assert_eq!(overrides.protocol, Some(UpstreamProtocol::Responses));
-        assert_eq!(overrides.flavor, Some(Flavor::Openai));
-        assert_eq!(overrides.model_map, vec!["a=b", "c=d"]);
-        let config = GatewayConfig::from_env_with(&MapEnv::new(), &overrides).unwrap();
-        let summary = config.describe();
-        assert!(summary.contains("http://localhost:11434"));
-        assert!(summary.contains("responses protocol"));
-        assert!(summary.contains("2 mapping rule(s)"));
-    }
-
-    #[test]
-    fn the_token_is_not_a_flag() {
-        assert!(ServeCommand::try_parse_from(["serve", "--token", "x"]).is_err());
-        assert!(EnvCommand::try_parse_from(["env", "--format", "json"]).is_ok());
+    #[tokio::test]
+    async fn every_removed_subcommand_invocation_fails_with_removed_notice() {
+        for args in [
+            &["ai", "gateway", "serve"][..],
+            &[
+                "ai",
+                "gateway",
+                "serve",
+                "--port",
+                "9997",
+                "--upstream-url",
+                "http://localhost:11434",
+                "--upstream-protocol",
+                "responses",
+                "--flavor",
+                "fireworks",
+                "--model",
+                "m",
+                "--map",
+                "a=b",
+            ][..],
+            &["ai", "gateway", "serve", "--help"][..],
+            &["ai", "gateway", "serve", "-h"][..],
+            &["ai", "gateway", "serve", "--profile", "nonexistent"][..],
+            &["--profile", "nonexistent", "ai", "gateway", "serve"][..],
+            &["ai", "gateway", "serve", "--profile"][..],
+            &["ai", "gateway", "env"][..],
+            &["ai", "gateway", "env", "--port", "9997", "--format", "json"][..],
+            &["ai", "gateway", "env", "--help"][..],
+            &["ai", "gateway", "env", "-h"][..],
+            &["--profile", "nonexistent", "ai", "gateway", "env"][..],
+            &["ai", "gateway", "fields"][..],
+            &["ai", "gateway", "fields", "--help"][..],
+            &["ai", "gateway", "fields", "-h"][..],
+            &["--profile", "nonexistent", "ai", "gateway", "fields"][..],
+        ] {
+            let cli = parse(args);
+            assert!(
+                matches!(
+                    cli.command,
+                    Commands::Ai(AiCommand {
+                        command: AiSubcommands::Gateway(_)
+                    })
+                ),
+                "{args:?}"
+            );
+            let err = cli.execute().await.unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                REMOVED_NOTICE,
+                "unexpected error for {args:?}"
+            );
+        }
     }
 }

@@ -16,14 +16,22 @@
 //! start`/`restart` therefore bake the resolved selection into the generated
 //! plist / unit as a `--services a,b,c` argument (see [`ServiceSelection::to_csv`]).
 
+use anyhow::{bail, Result};
 use clap::ValueEnum;
 
-use super::services::{bridge, gateway, sessions, snowflake, worktrees};
+use super::services::{bridge, sessions, snowflake, worktrees};
 
 /// Environment variable naming the service subset the daemon should host
 /// (comma-separated canonical names). Honored by a manually-run `daemon run`;
 /// overridden by an explicit `--services` flag.
 pub const SERVICES_ENV: &str = "OMNI_DEV_DAEMON_SERVICES";
+
+/// Canonical name of the removed Anthropic gateway daemon service (#2302).
+///
+/// Still accepted by `--services` (hidden from help) and [`SERVICES_ENV`] so
+/// launchd plists and systemd units written before the removal do not fail to
+/// parse on upgrade; it logs a warning and hosts nothing.
+pub const REMOVED_GATEWAY_SERVICE_NAME: &str = "anthropic-gateway";
 
 /// One of the daemon's default-registry services.
 ///
@@ -45,30 +53,29 @@ pub enum DaemonServiceKind {
     /// The Claude Code sessions tracker (`sessions`).
     #[value(name = "sessions")]
     Sessions,
-    /// The Anthropic Messages gateway (`anthropic-gateway`).
-    #[value(name = "anthropic-gateway")]
+    /// Removed Anthropic Messages gateway (`anthropic-gateway`, #2302).
+    ///
+    /// Accepted for backwards compatibility with pre-upgrade launchd plists
+    /// and systemd units; hidden from help, warns, and hosts nothing.
+    #[value(name = "anthropic-gateway", hide = true)]
     Gateway,
 }
 
 impl DaemonServiceKind {
-    /// Every kind, in canonical registration order.
-    pub const ALL: [Self; 5] = [
+    /// Every active selectable kind, in canonical registration order.
+    pub const ALL: [Self; 4] = [
         Self::Bridge,
         Self::Snowflake,
         Self::Worktrees,
         Self::Sessions,
-        Self::Gateway,
     ];
 
-    /// The selectable services that existed before the Anthropic gateway and
-    /// the `hosts_all` status field (#2226); see
-    /// [`ServiceSelection::from_service_names`].
-    pub const PRE_GATEWAY: [Self; 4] = [
-        Self::Bridge,
-        Self::Snowflake,
-        Self::Worktrees,
-        Self::Sessions,
-    ];
+    /// Whether this variant names a removed service kept only for backwards
+    /// compatibility with installed service units.
+    #[must_use]
+    pub fn is_removed(self) -> bool {
+        matches!(self, Self::Gateway)
+    }
 
     /// The service's canonical name — identical to its `SERVICE_NAME` constant
     /// and its clap value name.
@@ -78,18 +85,22 @@ impl DaemonServiceKind {
             Self::Snowflake => snowflake::SERVICE_NAME,
             Self::Worktrees => worktrees::SERVICE_NAME,
             Self::Sessions => sessions::SERVICE_NAME,
-            Self::Gateway => gateway::SERVICE_NAME,
+            Self::Gateway => REMOVED_GATEWAY_SERVICE_NAME,
         }
     }
 
     /// Resolves a canonical service name to its kind, or `None` for an unknown
-    /// token.
+    /// token. Recognises the removed [`REMOVED_GATEWAY_SERVICE_NAME`] so
+    /// callers can warn and avoid silently falling back to hosting everything.
     fn from_name(name: &str) -> Option<Self> {
+        if name == REMOVED_GATEWAY_SERVICE_NAME {
+            return Some(Self::Gateway);
+        }
         Self::ALL.into_iter().find(|k| k.to_name() == name)
     }
 }
 
-/// A comma-joined list of every known service name, for error/warning text.
+/// A comma-joined list of every active selectable service name, for warning text.
 fn known_names() -> String {
     DaemonServiceKind::ALL
         .iter()
@@ -101,26 +112,53 @@ fn known_names() -> String {
 /// Which default-registry services a daemon should host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceSelection {
-    /// Host every service — the default when nothing is specified.
+    /// Host every active selectable service — the default when nothing is specified.
     All,
-    /// Host exactly these services (deduped, first-seen order, non-empty).
+    /// Host exactly these active services (deduped, first-seen order, non-empty).
     Only(Vec<DaemonServiceKind>),
+    /// Host no selectable services (e.g. a selection naming only the removed
+    /// `anthropic-gateway`). Never silently escalates to [`All`](Self::All).
+    None,
 }
 
 impl ServiceSelection {
     /// Whether `kind` is hosted under this selection.
     pub fn includes(&self, kind: DaemonServiceKind) -> bool {
+        if kind.is_removed() {
+            return false;
+        }
         match self {
             Self::All => true,
             Self::Only(kinds) => kinds.contains(&kind),
+            Self::None => false,
         }
     }
 
+    /// Rejects [`ServiceSelection::None`] before baking or launching a daemon.
+    ///
+    /// `to_csv()` has no valid `--services` representation for an empty
+    /// selection, so launchers (`daemon start`, `daemon restart`, plist/unit
+    /// renderers, and detached spawn) must call this rather than silently
+    /// omitting `--services` and turning the daemon into [`All`](Self::All).
+    pub fn ensure_launchable(&self) -> Result<()> {
+        if matches!(self, Self::None) {
+            bail!(
+                "no active daemon services selected: `{REMOVED_GATEWAY_SERVICE_NAME}` has been \
+                 removed in favour of airmate (https://github.com/rust-works/airmate). Run \
+                 `omni-dev daemon stop` to unload any existing unit, or start the daemon without \
+                 `{REMOVED_GATEWAY_SERVICE_NAME}`."
+            );
+        }
+        Ok(())
+    }
+
     /// The selection as a `--services` CSV value: `Some("a,b")` for a subset,
-    /// `None` when hosting everything (so the launcher bakes no argument).
+    /// `None` when hosting everything (so the launcher bakes no argument) or
+    /// nothing (callers must gate with [`ensure_launchable`](Self::ensure_launchable)
+    /// before calling this).
     pub fn to_csv(&self) -> Option<String> {
         match self {
-            Self::All => None,
+            Self::All | Self::None => None,
             Self::Only(kinds) => Some(
                 kinds
                     .iter()
@@ -136,7 +174,10 @@ impl ServiceSelection {
     ///
     /// Precedence: a non-empty `flag` wins outright; otherwise the `env` CSV is
     /// parsed (blank and unknown tokens are warn-and-skipped); an empty result
-    /// means host everything ([`ServiceSelection::All`]).
+    /// means host everything ([`ServiceSelection::All`]), unless the removed
+    /// `anthropic-gateway` was the only recognised service — in which case
+    /// [`ServiceSelection::None`] is returned so it never silently turns into
+    /// hosting everything (#2302).
     pub fn resolve(flag: &[DaemonServiceKind], env: Option<&str>) -> Self {
         if !flag.is_empty() {
             return Self::from_kinds(flag.iter().copied());
@@ -183,7 +224,18 @@ impl ServiceSelection {
         match hosts_all {
             Some(true) => Self::All,
             Some(false) => {
-                Self::from_kinds(names.into_iter().filter_map(DaemonServiceKind::from_name))
+                let kinds: Vec<DaemonServiceKind> = names
+                    .into_iter()
+                    .filter_map(DaemonServiceKind::from_name)
+                    .collect();
+                if kinds.is_empty() {
+                    // The daemon explicitly reported `hosts_all = false` with
+                    // no active selectable services (e.g. an upgraded
+                    // gateway-only daemon); never escalate to `All`.
+                    Self::None
+                } else {
+                    Self::from_kinds(kinds.into_iter())
+                }
             }
             None => Self::from_service_names(names),
         }
@@ -191,45 +243,47 @@ impl ServiceSelection {
 
     /// Builds a selection from live service names, for a daemon too old to
     /// report `hosts_all`. Unknown names are ignored; an empty result means
-    /// host everything.
-    ///
-    /// A set that covers [`DaemonServiceKind::PRE_GATEWAY`] is also `All`: such a
-    /// daemon predates the Anthropic gateway (#2226) and reports exactly those
-    /// four when it hosts everything, so resolving them to an explicit list
-    /// would freeze the gateway out of the first `restart` after an upgrade. A
-    /// daemon new enough to host the gateway reports `hosts_all` and never takes
-    /// this path, so the list needs no successor when the next service lands.
+    /// host everything, unless only the removed `anthropic-gateway` was named
+    /// (which resolves to [`ServiceSelection::None`]).
     pub fn from_service_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        let kinds: Vec<DaemonServiceKind> = names
-            .into_iter()
-            .filter_map(DaemonServiceKind::from_name)
-            .collect();
-        if DaemonServiceKind::PRE_GATEWAY
-            .iter()
-            .all(|k| kinds.contains(k))
-        {
-            return Self::All;
-        }
-        Self::from_kinds(kinds.into_iter())
+        Self::from_kinds(names.into_iter().filter_map(DaemonServiceKind::from_name))
     }
 
-    /// Dedupes `kinds` preserving first-seen order. Two results collapse to
-    /// [`All`](Self::All): an *empty* set (a selection is never silently empty — a
-    /// daemon with no services would be useless), and a *full* known-set. The
-    /// full-set collapse means hosting every selectable service bakes no
-    /// `--services` argument, so a `restart` of a full daemon stays byte-identical
-    /// to its `start` and a future selectable service still auto-enables on a plain
-    /// `restart` rather than being frozen out of the baked list (#1352 review).
+    /// Dedupes active `kinds` preserving first-seen order, warning and
+    /// dropping any removed service ([`DaemonServiceKind::Gateway`]).
+    ///
+    /// - If only removed services were present, returns [`None`](Self::None) so
+    ///   an old `--services anthropic-gateway` unit or env var never silently
+    ///   escalates to hosting everything (#2302).
+    /// - If no services were present at all, returns [`All`](Self::All).
+    /// - If every active selectable service is present, collapses to
+    ///   [`All`](Self::All) so a full daemon bakes no `--services` argument and
+    ///   a future selectable service still auto-enables on `restart` (#1352).
     fn from_kinds(kinds: impl Iterator<Item = DaemonServiceKind>) -> Self {
         let mut seen: Vec<DaemonServiceKind> = Vec::new();
+        let mut saw_removed = false;
         for k in kinds {
+            if k.is_removed() {
+                saw_removed = true;
+                continue;
+            }
             if !seen.contains(&k) {
                 seen.push(k);
             }
         }
-        // `seen` is deduped and every element is a valid kind, so a length equal to
-        // the full set *is* the full set.
-        if seen.is_empty() || seen.len() == DaemonServiceKind::ALL.len() {
+        if saw_removed {
+            tracing::warn!(
+                "daemon service `{REMOVED_GATEWAY_SERVICE_NAME}` has been removed in favour of \
+                 airmate (https://github.com/rust-works/airmate); ignoring it"
+            );
+        }
+        if seen.is_empty() {
+            if saw_removed {
+                Self::None
+            } else {
+                Self::All
+            }
+        } else if seen.len() == DaemonServiceKind::ALL.len() {
             Self::All
         } else {
             Self::Only(seen)
@@ -253,13 +307,19 @@ mod tests {
             (Snowflake, snowflake::SERVICE_NAME),
             (Worktrees, worktrees::SERVICE_NAME),
             (Sessions, sessions::SERVICE_NAME),
-            (Gateway, gateway::SERVICE_NAME),
+            (Gateway, REMOVED_GATEWAY_SERVICE_NAME),
         ] {
             assert_eq!(kind.to_name(), expected);
+            let possible = kind.to_possible_value().unwrap();
             assert_eq!(
-                kind.to_possible_value().unwrap().get_name(),
+                possible.get_name(),
                 expected,
                 "clap value name drifted from SERVICE_NAME for {kind:?}"
+            );
+            assert_eq!(
+                possible.is_hide_set(),
+                kind.is_removed(),
+                "clap hide state mismatch for {kind:?}"
             );
         }
     }
@@ -315,12 +375,20 @@ mod tests {
 
     #[test]
     fn a_full_known_set_collapses_to_all() {
-        // Naming every selectable service is equivalent to `All`, so it bakes no
-        // `--services` argument (#1352 review) — whether it arrives via the flag,
-        // the env var, or a running daemon's status names (which also carry the
-        // always-on `github` service, dropped as non-selectable).
+        // Naming every active selectable service is equivalent to `All`, so it
+        // bakes no `--services` argument (#1352 review) — whether it arrives via
+        // the flag, the env var, or a running daemon's status names (which also
+        // carry the always-on `github` service, dropped as non-selectable).
+        assert_eq!(
+            ServiceSelection::resolve(&[Bridge, Snowflake, Worktrees, Sessions], None),
+            ServiceSelection::All
+        );
         assert_eq!(
             ServiceSelection::resolve(&[Bridge, Snowflake, Worktrees, Sessions, Gateway], None),
+            ServiceSelection::All
+        );
+        assert_eq!(
+            ServiceSelection::resolve(&[], Some("browser-bridge,snowflake,worktrees,sessions")),
             ServiceSelection::All
         );
         assert_eq!(
@@ -336,15 +404,91 @@ mod tests {
                 "snowflake",
                 "worktrees",
                 "sessions",
-                "anthropic-gateway",
                 "github",
             ]),
             ServiceSelection::All
         );
         // A full set collapses even when it arrives out of order or with repeats.
         assert_eq!(
-            ServiceSelection::resolve(
-                &[Gateway, Sessions, Worktrees, Snowflake, Bridge, Bridge],
+            ServiceSelection::resolve(&[Sessions, Worktrees, Snowflake, Bridge, Bridge], None),
+            ServiceSelection::All
+        );
+    }
+
+    #[test]
+    fn removed_gateway_is_dropped_and_gateway_only_becomes_none() {
+        // Mixed with active services: gateway is dropped and the rest remain.
+        assert_eq!(
+            ServiceSelection::resolve(&[Worktrees, Gateway], None),
+            ServiceSelection::Only(vec![Worktrees])
+        );
+        assert_eq!(
+            ServiceSelection::resolve(&[], Some("worktrees,anthropic-gateway")),
+            ServiceSelection::Only(vec![Worktrees])
+        );
+        assert_eq!(
+            ServiceSelection::from_service_names(["worktrees", "anthropic-gateway"]),
+            ServiceSelection::Only(vec![Worktrees])
+        );
+
+        // Gateway alone: never silently turns into `All` (#2302).
+        assert_eq!(
+            ServiceSelection::resolve(&[Gateway], None),
+            ServiceSelection::None
+        );
+        assert_eq!(
+            ServiceSelection::resolve(&[Gateway, Gateway], None),
+            ServiceSelection::None
+        );
+        assert_eq!(
+            ServiceSelection::resolve(&[], Some("anthropic-gateway")),
+            ServiceSelection::None
+        );
+        assert_eq!(
+            ServiceSelection::resolve(&[], Some("bogus,anthropic-gateway")),
+            ServiceSelection::None
+        );
+        assert_eq!(
+            ServiceSelection::from_service_names(["anthropic-gateway"]),
+            ServiceSelection::None
+        );
+    }
+
+    #[test]
+    fn a_reported_selection_wins_over_the_names() {
+        // `hosts_all: Some(true)` stays `All` even when only a subset of names
+        // is reported.
+        assert_eq!(
+            ServiceSelection::from_running(["worktrees"], Some(true)),
+            ServiceSelection::All
+        );
+        // `hosts_all: Some(false)` preserves a proper subset.
+        assert_eq!(
+            ServiceSelection::from_running(["worktrees", "sessions", "github"], Some(false)),
+            ServiceSelection::Only(vec![Worktrees, Sessions])
+        );
+        // `hosts_all: Some(false)` with all four active services collapses to `All`.
+        assert_eq!(
+            ServiceSelection::from_running(
+                ["browser-bridge", "snowflake", "worktrees", "sessions"],
+                Some(false)
+            ),
+            ServiceSelection::All
+        );
+        // `hosts_all: Some(false)` with only the removed gateway or only `github`
+        // preserves an empty selection instead of escalating to `All`.
+        assert_eq!(
+            ServiceSelection::from_running(["anthropic-gateway", "github"], Some(false)),
+            ServiceSelection::None
+        );
+        assert_eq!(
+            ServiceSelection::from_running(["github"], Some(false)),
+            ServiceSelection::None
+        );
+        // An old daemon (no `hosts_all`) falls back to the names.
+        assert_eq!(
+            ServiceSelection::from_running(
+                ["browser-bridge", "snowflake", "worktrees", "sessions"],
                 None
             ),
             ServiceSelection::All
@@ -352,64 +496,39 @@ mod tests {
     }
 
     #[test]
-    fn a_pre_gateway_full_daemon_restarts_as_all() {
-        // A daemon built before #2226 hosts everything as these four; its first
-        // restart on the new binary must not freeze the gateway out.
-        assert_eq!(
-            ServiceSelection::from_service_names([
-                "browser-bridge",
-                "snowflake",
-                "worktrees",
-                "sessions",
-            ]),
-            ServiceSelection::All
-        );
-        // An explicit flag naming the same four is still honoured as a subset.
-        assert_eq!(
-            ServiceSelection::resolve(&[Bridge, Snowflake, Worktrees, Sessions], None),
-            ServiceSelection::Only(vec![Bridge, Snowflake, Worktrees, Sessions])
-        );
-        // A partial running set stays a subset.
-        assert_eq!(
-            ServiceSelection::from_service_names(["worktrees", "anthropic-gateway"]),
-            ServiceSelection::Only(vec![Worktrees, Gateway])
-        );
-    }
-
-    #[test]
-    fn a_reported_selection_wins_over_the_names() {
-        let four = ["browser-bridge", "snowflake", "worktrees", "sessions"];
-        // A new daemon started without the gateway keeps that on restart.
-        assert_eq!(
-            ServiceSelection::from_running(four, Some(false)),
-            ServiceSelection::Only(vec![Bridge, Snowflake, Worktrees, Sessions])
-        );
-        assert_eq!(
-            ServiceSelection::from_running(["worktrees"], Some(true)),
-            ServiceSelection::All
-        );
-        // An old daemon (no field) falls back to the names, legacy collapse included.
-        assert_eq!(
-            ServiceSelection::from_running(four, None),
-            ServiceSelection::All
-        );
-    }
-
-    #[test]
-    fn to_csv_round_trips_and_omits_for_all() {
+    fn to_csv_round_trips_and_omits_for_all_and_none() {
         assert_eq!(
             ServiceSelection::Only(vec![Worktrees, Sessions]).to_csv(),
             Some("worktrees,sessions".to_string())
         );
         assert_eq!(ServiceSelection::All.to_csv(), None);
+        assert_eq!(ServiceSelection::None.to_csv(), None);
     }
 
     #[test]
-    fn includes_matches_membership() {
+    fn ensure_launchable_rejects_only_none() {
+        ServiceSelection::All.ensure_launchable().unwrap();
+        ServiceSelection::Only(vec![Worktrees])
+            .ensure_launchable()
+            .unwrap();
+        let err = ServiceSelection::None.ensure_launchable().unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("anthropic-gateway"), "{msg}");
+        assert!(msg.contains("airmate"), "{msg}");
+    }
+
+    #[test]
+    fn includes_matches_membership_and_never_includes_removed_gateway() {
         assert!(ServiceSelection::All.includes(Bridge));
+        assert!(!ServiceSelection::All.includes(Gateway));
         let only = ServiceSelection::Only(vec![Worktrees]);
         assert!(only.includes(Worktrees));
         assert!(!only.includes(Bridge));
+        assert!(!only.includes(Gateway));
+        for kind in DaemonServiceKind::ALL {
+            assert!(!ServiceSelection::None.includes(kind));
+        }
+        assert!(!ServiceSelection::None.includes(Gateway));
     }
 
     #[test]

@@ -26,7 +26,11 @@ pub enum AiSubcommands {
     Chat(ChatCommand),
     /// Claude Code diagnostics and inspection.
     Claude(claude::ClaudeCommand),
-    /// Anthropic Messages gateway in front of OpenAI-protocol upstreams.
+    /// The Anthropic gateway has been removed in favour of airmate.
+    #[command(
+        about = gateway::REMOVED_ABOUT,
+        long_about = gateway::REMOVED_NOTICE,
+    )]
     Gateway(gateway::GatewayCommand),
     /// TypeSafe Jev typed judgments (choice, score, yes/no).
     Jev(jev::JevCommand),
@@ -38,7 +42,7 @@ impl AiCommand {
         match self.command {
             AiSubcommands::Chat(cmd) => cmd.execute().await,
             AiSubcommands::Claude(cmd) => cmd.execute(),
-            AiSubcommands::Gateway(cmd) => cmd.execute().await,
+            AiSubcommands::Gateway(cmd) => cmd.execute(),
             AiSubcommands::Jev(cmd) => cmd.execute().await,
         }
     }

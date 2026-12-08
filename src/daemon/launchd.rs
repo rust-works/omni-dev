@@ -65,6 +65,7 @@ pub fn plist_path() -> Result<PathBuf> {
 /// plist, so it is rejected here rather than silently corrupted by
 /// `Path::display()`. See issue #991.
 fn render_plist(exe: &Path, socket: &Path, services: &ServiceSelection) -> Result<String> {
+    services.ensure_launchable()?;
     // The log path is derived from the socket's parent, so it is UTF-8 whenever
     // the socket is; validate it explicitly all the same to keep the plist
     // strictly UTF-8. Computed before `socket` is shadowed to `&str` below.
@@ -541,5 +542,16 @@ mod tests {
         let bad = Path::new(OsStr::from_bytes(b"/tmp/\xFF/omni-dev"));
         assert!(render_plist(bad, Path::new("/tmp/daemon.sock"), &ServiceSelection::All).is_err());
         assert!(render_plist(Path::new("/usr/bin/omni-dev"), bad, &ServiceSelection::All).is_err());
+    }
+
+    #[test]
+    fn rejects_empty_service_selection() {
+        let err = render_plist(
+            Path::new("/usr/bin/omni-dev"),
+            Path::new("/tmp/daemon.sock"),
+            &ServiceSelection::None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("airmate"), "{err}");
     }
 }
