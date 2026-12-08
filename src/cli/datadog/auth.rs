@@ -330,12 +330,12 @@ mod tests {
 
     /// `LogoutCommand::execute` resolves the settings path from `HOME` and
     /// the profile from `OMNI_DEV_PROFILE`, so this one test redirects both
-    /// under the shared [`crate::atlassian::auth::test_util::EnvGuard`];
+    /// under the shared [`crate::datadog::test_support::EnvGuard`];
     /// every other logout test injects them into `run_logout` (issue #1030).
     #[test]
     fn logout_command_execute_resolves_default_settings_path() {
-        let guard = crate::atlassian::auth::test_util::EnvGuard::take();
-        let dir = guard.clear_credentials();
+        let guard = crate::datadog::test_support::EnvGuard::take();
+        let dir = crate::datadog::test_support::with_empty_home(&guard);
         let omni_dir = dir.path().join(".omni-dev");
         fs::create_dir_all(&omni_dir).unwrap();
         let settings_path = omni_dir.join("settings.json");

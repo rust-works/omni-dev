@@ -11,15 +11,16 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::datadog::auth::{DATADOG_API_KEY, DATADOG_API_URL, DATADOG_APP_KEY, DATADOG_SITE};
+use crate::utils::settings::PROFILE_ENV_VAR;
 
 /// Process-wide mutex serialising tests that mutate `HOME` and the
 /// Datadog credential environment variables.
 ///
 /// Aliases the crate-wide [`crate::test_support::HOME_ENV_MUTEX`] so
 /// Datadog's `HOME` mutation also serialises against every other domain's
-/// (Atlassian, Snowflake, …) — an independent `Mutex<()>` here provides no real
-/// exclusion against them, which is exactly the race that surfaced between
-/// two domains' tests in issue #1465.
+/// (Snowflake, AI providers, …) — an independent `Mutex<()>` here provides no
+/// real exclusion against them, which is exactly the race that surfaced
+/// between two domains' tests in issue #1465.
 static DATADOG_ENV_MUTEX: &Mutex<()> = &crate::test_support::HOME_ENV_MUTEX;
 
 /// RAII guard: snapshots `HOME` + every Datadog credential env var on
@@ -36,6 +37,7 @@ impl EnvGuard {
             .unwrap_or_else(PoisonError::into_inner);
         let keys = [
             "HOME",
+            PROFILE_ENV_VAR,
             DATADOG_API_KEY,
             DATADOG_APP_KEY,
             DATADOG_SITE,
@@ -76,6 +78,7 @@ impl Drop for EnvGuard {
 pub(crate) fn with_empty_home(_guard: &EnvGuard) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("create tempdir");
     std::env::set_var("HOME", dir.path());
+    std::env::remove_var(PROFILE_ENV_VAR);
     std::env::remove_var(DATADOG_API_KEY);
     std::env::remove_var(DATADOG_APP_KEY);
     std::env::remove_var(DATADOG_SITE);

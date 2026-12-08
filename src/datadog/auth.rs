@@ -558,13 +558,13 @@ mod tests {
     /// The production wrappers resolve `~/.omni-dev/settings.json` from
     /// `HOME` and the active profile from `OMNI_DEV_PROFILE`, so this one
     /// test must redirect both (under the shared
-    /// [`crate::atlassian::auth::test_util::EnvGuard`], which serialises all
+    /// [`crate::datadog::test_support::EnvGuard`], which serialises all
     /// env-mutating auth tests). Every other save/remove test injects a path
     /// and profile instead (issue #1030).
     #[test]
     fn save_and_remove_credentials_resolve_default_settings_path() {
-        let guard = crate::atlassian::auth::test_util::EnvGuard::take();
-        let dir = guard.clear_credentials();
+        let guard = crate::datadog::test_support::EnvGuard::take();
+        let dir = crate::datadog::test_support::with_empty_home(&guard);
 
         let creds = DatadogCredentials {
             api_key: "wrapper-api".into(),
