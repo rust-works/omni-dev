@@ -4,9 +4,9 @@ This document describes the high-level design of omni-dev. It is intended to hel
 
 ## System overview
 
-omni-dev is a developer toolkit that pairs AI-powered Git commit analysis with Datadog queries, a browser bridge, Snowflake/worktrees/sessions daemon services, and an MCP server. (Atlassian Jira and Confluence functionality moved to [jiraiya](https://github.com/rust-works/jiraiya); only `omni-dev atlassian migrate secrets` remains.) It ships as two binaries:
+omni-dev is a developer toolkit that pairs AI-powered Git commit analysis with a browser bridge, Snowflake/worktrees/sessions daemon services, and an MCP server. (Atlassian Jira and Confluence functionality moved to [jiraiya](https://github.com/rust-works/jiraiya), leaving only `omni-dev atlassian migrate secrets`; Datadog functionality was removed in favour of [pup](https://github.com/DataDog/pup).) It ships as two binaries:
 
-- **`omni-dev`** — the primary CLI: git commit workflows, PR creation, Datadog queries, daemon services, and AI diagnostics.
+- **`omni-dev`** — the primary CLI: git commit workflows, PR creation, daemon services, and AI diagnostics.
 - **`omni-dev-mcp`** — an optional MCP server gated behind the `mcp` Cargo feature that exposes the same surface to AI assistants over stdio. See [ADR-0021](docs/adrs/adr-0021.md).
 
 The git/AI workflows are:
@@ -15,7 +15,7 @@ The git/AI workflows are:
 - **check** — Validate existing commit messages against project guidelines
 - **create-pr** — Generate pull request titles and descriptions from branch commits
 
-All AI-powered workflows share the same pipeline: parse CLI arguments, read git repository state, build a structured YAML representation, construct a token-budget-aware prompt, call an AI provider, parse the response, and apply or display the result. The Datadog command tree is thinner — it wraps a typed REST client and emits YAML/table/json/yamls/jsonl output without invoking AI.
+All AI-powered workflows share the same pipeline: parse CLI arguments, read git repository state, build a structured YAML representation, construct a token-budget-aware prompt, call an AI provider, parse the response, and apply or display the result.
 
 ## Module map
 
@@ -29,7 +29,7 @@ src/
 │   ├── git/             twiddle / check / view / amend / info / create_pr
 │   ├── ai/              chat, claude history, claude skills, claude cli model
 │   ├── atlassian/       migrate secrets (moves Atlassian config to jiraiya)
-│   ├── datadog/         metrics / monitor / dashboard / logs / events / slo / hosts / downtime / auth
+│   ├── datadog.rs       removed-command notice pointing to pup
 │   ├── config.rs        Model registry display
 │   ├── commands.rs      Command template generators (`commands generate ...`)
 │   └── help.rs          Help system (`help-all`)
@@ -37,7 +37,6 @@ src/
 │   ├── server.rs        rmcp ServerHandler implementation
 │   ├── runtime.rs       stdio transport bootstrapping
 │   ├── git_tools.rs     git_view_commits, git_branch_info, git_check_commits, git_twiddle_commits, git_create_pr
-│   ├── datadog_tools.rs                     14 datadog_* tools
 │   ├── ai_tools.rs                          ai_chat, claude_skills_*
 │   ├── config_tools.rs                      config_models_show
 │   ├── resources.rs                         omni-dev://specs/{name}
@@ -60,15 +59,11 @@ src/
 │   ├── auth.rs          Credential key constants
 │   ├── instance_url.rs  Instance URL validation for migration
 │   └── migrate.rs       Migration engine to ~/.jiraiya/settings.json
-├── datadog/             Typed Datadog client + per-endpoint API façades
-│   ├── client.rs        Auth, 429 handling, X-RateLimit-* surfacing
-│   ├── metrics_api.rs / monitors_api.rs / dashboards_api.rs / logs_api.rs / events_api.rs / slo_api.rs / hosts_api.rs / downtimes_api.rs / metrics_catalog_api.rs
-│   └── types.rs / time.rs
 ├── data/                RepositoryView, AmendmentFile, CheckReport, ProjectContext, YAML utils
 ├── git/                 GitRepository (git2 wrapper), CommitInfo, AmendmentHandler, RemoteInfo
 ├── utils/
 │   ├── settings.rs      Settings loading (env vars → ~/.omni-dev/settings.json)
-│   ├── preflight.rs     AI credential / GitHub CLI / Datadog preflight
+│   ├── preflight.rs     AI credential / GitHub CLI preflight
 │   ├── ai_scratch.rs    `~/.cache/omni-dev/ai-scratch/` management
 │   └── general.rs       General utilities
 └── templates/
@@ -89,8 +84,6 @@ src/
 **`utils/`** — Cross-cutting utilities. Settings resolution, preflight credential checks, and AI scratch directory management.
 
 **`atlassian/`** — Minimal configuration migration helpers retained for `omni-dev atlassian migrate secrets` (credential key constants, instance URL validation, and atomic migration into `~/.jiraiya/settings.json`). All Jira, Confluence, ADF, and JFM functionality moved to [jiraiya](https://github.com/rust-works/jiraiya).
-
-**`datadog/`** — Typed Datadog v1/v2 client. Each endpoint family has its own façade (`monitors_api.rs`, `dashboards_api.rs`, etc.) emitting strongly-typed responses. The base `DatadogClient` handles 429 with `Retry-After` / `X-RateLimit-Reset` and surfaces rate-limit headers in error output.
 
 **`mcp/`** *(feature `mcp`)* — MCP server runtime built on `rmcp`. Each tool family lives in its own module; tools are registered via the `#[tool]` macro and the per-domain `tool_router()` builders in `OmniDevServer::new()`. Tools build a fresh client per invocation so credential changes take effect without restart.
 

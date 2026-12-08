@@ -8,7 +8,7 @@ ADRs → gotchas*.
 
 | Recipe | When you need it |
 |---|---|
-| [Adding an MCP tool](adding-an-mcp-tool.md) | You want to expose a new operation to MCP clients (a new `git_*`, `datadog_*`, or other tool). |
+| [Adding an MCP tool](adding-an-mcp-tool.md) | You want to expose a new operation to MCP clients (a new `git_*`, `jev_*`, or other tool). |
 | [Adding an AI backend](adding-an-ai-backend.md) | You want omni-dev to drive a new model provider (a new sibling of [`src/claude/ai/claude.rs`](../../src/claude/ai/claude.rs), [`openai.rs`](../../src/claude/ai/openai.rs), [`bedrock.rs`](../../src/claude/ai/bedrock.rs), [`claude_cli.rs`](../../src/claude/ai/claude_cli.rs)). |
 
 These recipes document the **current** code path. If a path or symbol has

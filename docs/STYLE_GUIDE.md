@@ -1231,7 +1231,7 @@ required to rewrite history once a commit has been merged to `main`.
 
 ### Situation
 
-Adding a new public method to an HTTP REST client (such as `DatadogClient` in `src/datadog/client.rs`).
+Adding a new public method to an HTTP REST client (such as `JevClient` in `src/jev/client.rs`).
 
 ### Guidance
 
@@ -1245,7 +1245,7 @@ tests using `wiremock::MockServer`. At minimum, cover three cases:
 3. **API error** — return a non-success status code (e.g., 404, 403) and assert the
    error is propagated with the status code in the message.
 
-Follow the existing test pattern in `src/datadog/client.rs` (constructing the client against `server.uri()` and asserting parsed fields and error status propagation).
+Follow the existing test pattern in `src/jev/client.rs` (constructing the client against `server.uri()` and asserting parsed fields and error status propagation).
 
 ### Motivation
 
@@ -1262,7 +1262,7 @@ HTTP layer uncovered, which CI coverage checks will flag as a patch coverage gap
 
 ### Situation
 
-Adding or modifying a CLI command that wraps an HTTP or daemon client (e.g. under `src/cli/datadog/`).
+Adding or modifying a CLI command that wraps an HTTP or daemon client (e.g. under `src/cli/ai/jev/` or `src/cli/snowflake.rs`).
 
 ### Guidance
 
@@ -1444,7 +1444,7 @@ environment**. Pick the seam by what is read:
 
 1. **Resolved domain value** — incidental config. Provide a `*_from(value)`
    constructor alongside the env-resolving entry point (e.g.
-   [`DatadogClient::from_credentials`](../src/datadog/client.rs)).
+   [`JevClient::from_config`](../src/jev/client.rs)).
 
    ```rust
    pub fn create_client() -> Result<(Client, String)> {
@@ -1501,7 +1501,7 @@ quality* the agent actually reads.
 Every tool description and parameter doc comment must satisfy this checklist.
 The reference exemplars are the
 [`git_*` tool descriptions](../src/mcp/git_tools.rs) and
-[`datadog_*` tool descriptions](../src/mcp/datadog_tools.rs).
+[`jev_*` tool descriptions](../src/mcp/jev_tools.rs).
 
 **Tool-level `description`:**
 
@@ -1511,12 +1511,12 @@ The reference exemplars are the
    equivalent subcommand: ``Mirrors `omni-dev <subcommand>`.`` The clap
    subcommand's doc comment carries the reverse, ending with
    ``(mirrors the `<tool_name>` MCP tool)`` (see
-   [src/cli/datadog/](../src/cli/datadog/)). The
+   [src/cli/ai/jev/](../src/cli/ai/jev/)). The
    two must stay in lock-step. A tool with no CLI equivalent (or an MCP-only
    parameter like `ai_chat`'s `system_prompt` override) says so explicitly.
 3. **"When to use vs `<sibling>`"** wherever two tools overlap or could be
-   confused (e.g. `datadog_monitor_list` vs `datadog_monitor_search`, or
-   `git_twiddle_commits` vs `git_amend_commits`). One sentence pointing at the
+   confused (e.g. `git_twiddle_commits` vs `git_amend_commits`, or
+   `git_check_commits` vs `git_lint_commits`). One sentence pointing at the
    sibling and when to prefer it.
 4. **A concrete example in the tool text**, not only on fields — a real ref
    (`HEAD~3..HEAD`), a real enum value, or a one-line call shape. Surface the
@@ -1532,7 +1532,7 @@ The reference exemplars are the
 7. **Allowed values for enums / closed sets** spelled out
    (``one of `oneline`, `json`, `full` ``) — don't make the agent guess.
 8. **Expected wire format** — RFC 3339 timestamps, relative durations (`15m`,
-   `2h`), git commit ranges, Datadog query syntax.
+   `2h`), git commit ranges, log query syntax.
 9. **Directional / order-dependent semantics spelled out** — never "source" /
    "target" alone. Name which end is which, with an example: *"Source (inward)
    issue — for `Blocks`, the issue doing the blocking."* This is the #1054
@@ -1583,11 +1583,11 @@ presence-only status flag). Never pass it to `EnvSource::var`, `var_any`,
 `non_empty_var`, `Settings::get_env_var` or `std::env::var`.
 
 ```rust
-// Good: accepts DATADOG_API_KEY or DATADOG_API_KEY_FILE, returns a Secret.
-let api_key = secret_var(env, DATADOG_API_KEY)?.ok_or(DatadogError::CredentialsNotFound)?;
+// Good: accepts TYPESAFE_API_KEY or TYPESAFE_API_KEY_FILE, returns a Secret.
+let api_key = secret_var(env, TYPESAFE_API_KEY)?.ok_or(JevError::CredentialsNotFound)?;
 
 // Bad: no _FILE support, and a plain String.
-let api_key = env.var(DATADOG_API_KEY).ok_or(DatadogError::CredentialsNotFound)?;
+let api_key = env.var(TYPESAFE_API_KEY).ok_or(JevError::CredentialsNotFound)?;
 ```
 
 The resolver gives every secret a `<NAME>_FILE` companion with one set of rules

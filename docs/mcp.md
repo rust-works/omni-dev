@@ -148,28 +148,12 @@ jiraiya (`cargo install jiraiya --features mcp`), run
 `jiraiya-mcp` to your MCP client as its own server. See jiraiya's
 [migrating from omni-dev guide](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md).
 
-### Datadog (14 tools)
+### Datadog (removed — use `pup`)
 
-Read-only access to Datadog v1/v2 endpoints. Authentication uses
-`DATADOG_API_KEY` + `DATADOG_APP_KEY` + `DATADOG_SITE` (or values stored via
-`omni-dev datadog auth login`).
-
-| Tool | Purpose |
-|------|---------|
-| `datadog_auth_status` | Credential-presence flags only |
-| `datadog_metrics_query` | Point-in-time timeseries query (`/api/v1/query`) |
-| `datadog_metrics_catalog_list` | List available metric names (`/api/v1/metrics`) |
-| `datadog_monitor_list` | Filter monitors by name/tag/limit |
-| `datadog_monitor_get` | Fetch a single monitor by id |
-| `datadog_monitor_search` | Faceted monitor search |
-| `datadog_dashboard_list` | List dashboards |
-| `datadog_dashboard_get` | Fetch a single dashboard (widgets preserved as raw JSON) |
-| `datadog_logs_search` | Logs search (`POST /api/v2/logs/events/search`); auto-paginates (default `limit=100`; `0` = all up to 10 000) |
-| `datadog_events_list` | Events feed; auto-paginates (default `limit=100`; `0` = all up to 10 000) |
-| `datadog_slo_list` | List SLOs (auto-paginates, hard cap 10 000) |
-| `datadog_slo_get` | Fetch a single SLO by id |
-| `datadog_hosts_list` | List active hosts |
-| `datadog_downtime_list` | List downtimes; supports `active_only` |
+The 14 `datadog_*` MCP tools have been removed from `omni-dev-mcp`. Use
+Datadog's official CLI [pup](https://github.com/DataDog/pup) or
+[Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/)
+instead. See [User Guide — Datadog (removed — use `pup`)](user-guide.md#datadog-removed--use-pup).
 
 ### Gmail and Drive (moved to gwi)
 
@@ -250,14 +234,9 @@ through its output stream. The inline and path forms are **mutually exclusive**
 | --- | --- | --- |
 | `ai_chat` | `message` | `message_path` |
 
-### Per-call client construction
-
-Datadog tools build a fresh client per invocation, so credential changes (e.g.
-`omni-dev datadog auth login`) take effect without restarting the MCP server.
-
 ### Response size cap
 
-Tools that can emit large output (git analyses, log searches, Datadog queries, …)
+Tools that can emit large output (git analyses, log searches, Snowflake queries, …)
 cap their response so a multi-megabyte payload cannot blow out the assistant's
 context window. When a response exceeds the cap it is truncated on a UTF-8
 boundary, a `\n\n[output truncated]` marker is appended, and a second JSON
@@ -284,13 +263,9 @@ a value of `0` disables truncation entirely.
   assistant launched the server from inside the repo you expected.
 - **Tool not found:** confirm the binary was built with `--features mcp`.
   `omni-dev-mcp --help` should print without error if the build succeeded.
-- **Datadog tools return auth errors:** run `datadog_auth_status` first to
-  confirm credentials are visible to the process. Environment variables exported
-  in your shell are not inherited unless the MCP client launched the server from
-  that shell.
 
 ## See also
 
 - [ADR-0021](adrs/adr-0021.md) — MCP server via second binary
 - [User Guide — Atlassian (moved to jiraiya)](user-guide.md#atlassian-moved-to-jiraiya)
-- [User Guide — Datadog Integration](user-guide.md#datadog-integration)
+- [User Guide — Datadog (removed — use `pup`)](user-guide.md#datadog-removed--use-pup)

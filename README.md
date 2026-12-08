@@ -102,7 +102,7 @@ recipes, the `$fpath`/`compinit` setup zsh requires, and troubleshooting.
 ## 🆚 How omni-dev Compares
 
 omni-dev pairs AI commit-message tooling with developer workflow services
-(Datadog, Snowflake, browser bridge, worktrees, and MCP). The table below
+(Snowflake, browser bridge, worktrees, and MCP). The table below
 contrasts omni-dev with incumbent AI commit tools on the dimensions a
 first-time reader is most likely to weigh. In every cell, `✅` means full /
 native support, `⚠` means partial or available only with caveats, and `❌`
@@ -111,7 +111,8 @@ honestly (the `⚠` marks in its own columns).
 
 (Atlassian Jira and Confluence tooling moved to
 [jiraiya](https://github.com/rust-works/jiraiya); Gmail and Drive moved to
-[gwi](https://github.com/rust-works/gwi).)
+[gwi](https://github.com/rust-works/gwi); Datadog functionality was removed
+in favour of [pup](https://github.com/DataDog/pup).)
 
 Beyond commit tooling, omni-dev also ships a supervised **daemon** that
 hosts a **browser bridge** (an authenticated proxy that runs requests
@@ -204,37 +205,17 @@ omni-dev atlassian migrate secrets
 See [Migrating to jiraiya](docs/user-guide.md#migrating-to-jiraiya) and
 jiraiya's [migrating from omni-dev guide](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md).
 
-### 📊 Datadog Integration (read-only)
+### 📊 Datadog Integration (removed — use `pup`)
 
-Authenticate against the Datadog API and query metrics, monitors, dashboards,
-logs, events, SLOs, hosts, and downtimes. See the [Datadog integration
-guide](docs/datadog.md) for the full subcommand reference, authentication
-setup, rate-limit behaviour, and troubleshooting.
-
-```bash
-# Configure Datadog API credentials (prompts for API key, APP key, and site)
-omni-dev datadog auth login
-
-# Verify the credentials by calling /api/v1/validate
-omni-dev datadog auth status
-
-# Query metrics, monitors, dashboards, logs, and SLOs
-omni-dev datadog metrics query --query 'avg:system.cpu.user{*}' --from 15m
-omni-dev datadog monitor list --tags env:prod
-omni-dev datadog dashboard list
-omni-dev datadog logs search --filter 'service:api status:error' --from 1h
-omni-dev datadog slo list --tags team:platform
-```
-
-`DATADOG_SITE` defaults to `datadoghq.com`. Other regions (`datadoghq.eu`,
-`us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ddog-gov.com`)
-are recognised without warning. Environment variables `DATADOG_API_KEY`,
-`DATADOG_APP_KEY`, `DATADOG_SITE` override the stored settings. For on-prem
-or proxied installs, set `DATADOG_API_URL` to override the site-derived URL.
-
-All Datadog subcommands are also exposed as MCP tools (`datadog_*`) — see
-[docs/mcp.md](docs/mcp.md#datadog-14-tools). For the full guide covering
-every family with worked examples, see [docs/datadog.md](docs/datadog.md).
+Datadog functionality has been removed from omni-dev in favour of Datadog's own
+CLI, **[pup](https://github.com/DataDog/pup)** (`brew tap datadog-labs/pack &&
+brew install datadog-labs/pack/pup`), and
+[Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/). Use
+`pup --read-only` to block write operations (matching omni-dev's former
+read-only posture), and authenticate with `pup auth login` or `DD_API_KEY`,
+`DD_APP_KEY`, and `DD_SITE` (mapping from `DATADOG_API_KEY`,
+`DATADOG_APP_KEY`, and `DATADOG_SITE`). See the
+[user guide](docs/user-guide.md#datadog-removed--use-pup).
 
 ### 📧 Gmail and 📁 Drive (moved to gwi)
 
@@ -376,7 +357,7 @@ secret is ever written** (auth headers are redacted, bodies opt-in). See
 omni-dev log
 
 # Filter by service and status class, or a query expression; follow live
-omni-dev log --service datadog --status 5xx
+omni-dev log --service snowflake --status 5xx
 omni-dev log --query 'method:POST AND status:4xx' --follow
 
 # Full records as JSON (byte-identical to the on-disk lines)
@@ -560,17 +541,18 @@ omni-dev over stdio instead of shelling out to the CLI. The server is
 delivered as a second binary, `omni-dev-mcp`, gated behind the `mcp` Cargo
 feature (see [ADR-0021](docs/adrs/adr-0021.md)).
 
-Tools cover git, Datadog, AI/config, Snowflake, browser bridge, transcripts, and request logs:
+Tools cover git, AI/config/Jev, Snowflake, browser bridge, transcripts, and request logs:
 
 | Domain | Examples |
 |--------|----------|
 | **Git** | `git_view_commits`, `git_branch_info`, `git_check_commits`, `git_lint_commits`, `git_twiddle_commits`, `git_amend_commits`, `git_create_pr` |
-| **Datadog** | metrics, monitors, dashboards, logs, events, SLOs, hosts, downtimes, metrics catalog |
 | **AI / Config / Jev** | `ai_chat`, `claude_skills_*`, `config_models_show`, `jev_route`, `jev_verify_decision` |
 | **Snowflake / Browser / Transcripts / Log** | `snowflake_*` (Unix), `browser_bridge_request`, `transcript_youtube_*`, `log_search` |
 
 (Jira, Confluence, and Atlassian MCP tools and resources moved to `jiraiya-mcp`
-in [jiraiya](https://github.com/rust-works/jiraiya).)
+in [jiraiya](https://github.com/rust-works/jiraiya); Datadog tools were removed
+in favour of [pup](https://github.com/DataDog/pup) and
+[Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/).)
 
 See [docs/mcp.md](docs/mcp.md) for the full tool catalog and troubleshooting.
 
@@ -867,8 +849,6 @@ We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.
     `CLAUDE_CODE_MODEL`, `ANTHROPIC_MODEL` for Claude-family backends;
     `OPENAI_MODEL`; `OLLAMA_MODEL`) or `~/.omni-dev/settings.json`
   - Supports standard identifiers and Bedrock-style formats
-- **Datadog Credentials** (for Datadog features): API key, application key, and site
-  - Configure with: `omni-dev datadog auth login`
 - **Git**: Any modern version
 
 ### AI backend selection

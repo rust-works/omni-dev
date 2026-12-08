@@ -11,7 +11,7 @@ intelligence.
 4. [Command Reference](#command-reference)
 5. [Claude Code Integration](#claude-code-integration)
 6. [Atlassian (moved to jiraiya)](#atlassian-moved-to-jiraiya)
-7. [Datadog Integration](#datadog-integration)
+7. [Datadog (removed — use `pup`)](#datadog-removed--use-pup)
 8. [Gmail and Drive (moved to gwi)](#gmail-and-drive-moved-to-gwi)
 9. [Contextual Intelligence](#contextual-intelligence)
 10. [Workflows](#workflows)
@@ -694,34 +694,42 @@ jiraiya's `settings.json.lock`. Without `--force`, if the target's connection
 settings changed while you were answering, nothing is written. No token or
 `_COMMAND` string is ever printed.
 
-## Datadog Integration
+## Datadog (removed — use `pup`)
 
-omni-dev exposes read-only access to the Datadog v1/v2 APIs through the
-`omni-dev datadog` command tree. The full reference — authentication,
-every family's CLI subcommands with worked examples and sample output,
-rate-limit behaviour, and troubleshooting — lives in
-**[docs/datadog.md](datadog.md)**.
+Datadog functionality has been removed from omni-dev in favour of Datadog's own
+CLI, [pup](https://github.com/DataDog/pup), and
+[Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/).
 
-Quick orientation:
+Install `pup` via Homebrew:
 
 ```bash
-# One-time credential setup (writes ~/.omni-dev/settings.json)
-omni-dev datadog auth login
-omni-dev datadog auth status
-
-# Examples from the nine capability families
-omni-dev datadog metrics query --query 'avg:system.cpu.user{*}' --from 15m
-omni-dev datadog monitor list --tags env:prod
-omni-dev datadog dashboard list
-omni-dev datadog logs search --filter 'service:api status:error' --from 1h
-omni-dev datadog events list --filter 'service:api' --sources kubernetes
-omni-dev datadog slo list --tags team:platform
-omni-dev datadog downtime list --active-only
-omni-dev datadog hosts list --filter env:prod
+brew tap datadog-labs/pack && brew install datadog-labs/pack/pup
 ```
 
-Every Datadog CLI subcommand has a matching `datadog_*` MCP tool — see
-[docs/mcp.md](mcp.md#datadog-14-tools).
+Authenticate with `pup auth login` (OAuth2), or export `DD_API_KEY`,
+`DD_APP_KEY`, and `DD_SITE` (replacing omni-dev's `DATADOG_API_KEY`,
+`DATADOG_APP_KEY`, and `DATADOG_SITE`). Pass `--read-only` to `pup` to block
+write operations, matching omni-dev's former read-only behaviour.
+
+| Removed `omni-dev` command | `pup` equivalent |
+|---|---|
+| `datadog auth login`, `logout`, `status` | `pup auth login`, `logout`, `status` |
+| `datadog monitor list`, `get`, `search` | `pup monitors list`, `get`, `search` |
+| `datadog dashboard list`, `get` | `pup dashboards list`, `get` |
+| `datadog slo list`, `get` | `pup slos list`, `get` |
+| `datadog metrics query` | `pup metrics query` |
+| `datadog metrics catalog list` | `pup metrics list` |
+| `datadog logs search` | `pup logs search` |
+| `datadog events list` | `pup events list` / `pup events search` |
+| `datadog hosts list` | `pup infrastructure hosts list` |
+| `datadog downtime list` | `pup downtime list` |
+| `datadog_*` MCP tools | `pup`, or [Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/) |
+
+Existing `DATADOG_*` entries in `~/.omni-dev/settings.json` are left untouched
+and can be deleted manually once you have moved to `pup`. `DATADOG_API_KEY` and
+`DATADOG_APP_KEY` remain registered as secret variables so they continue to be
+redacted and scrubbed from child environments, and historical `service:datadog`
+entries in `log.jsonl` stay searchable via `omni-dev log`.
 
 ## Gmail and Drive (moved to gwi)
 
