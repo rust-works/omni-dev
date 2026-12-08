@@ -130,6 +130,7 @@ fn escape_value(s: &str) -> String {
 /// `.socket` unit's `ListenStream` path so the daemon resolves the same path for
 /// its co-located bridge token file even though it binds the inherited fd.
 fn render_service(exe: &Path, socket: &Path, services: &ServiceSelection) -> Result<String> {
+    services.ensure_launchable()?;
     let exe = validate_path(exe, "executable")?;
     let socket = validate_path(socket, "socket")?;
     // Bake the service subset onto `ExecStart` so it survives systemd's
@@ -560,6 +561,17 @@ mod tests {
             render_service(Path::new("/usr/bin/omni-dev"), bad, &ServiceSelection::All).is_err()
         );
         assert!(render_socket(bad).is_err());
+    }
+
+    #[test]
+    fn rejects_empty_service_selection() {
+        let err = render_service(
+            Path::new("/usr/bin/omni-dev"),
+            Path::new("/tmp/daemon.sock"),
+            &ServiceSelection::None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("airmate"), "{err}");
     }
 
     /// The unit-test binary is not socket-activated, so the activation lookup

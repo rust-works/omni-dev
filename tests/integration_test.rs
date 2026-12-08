@@ -2646,3 +2646,102 @@ fn binary_datadog_notice_and_removed_subcommands() {
         );
     }
 }
+
+/// `omni-dev ai gateway` and its hidden `serve`/`env`/`fields` stubs point at
+/// `airmate`, write to stderr only (so `eval "$(omni-dev ai gateway env)"`
+/// evaluates nothing), exit non-zero, and skip `--profile` / `OMNI_DEV_PROFILE`
+/// validation (#2302).
+#[test]
+fn binary_ai_gateway_notice_and_removed_subcommands() {
+    // `omni-dev ai gateway --help` and `-h` show the notice and hide all removed subcommands.
+    for flag in ["--help", "-h"] {
+        let help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(["ai", "gateway", flag])
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .output()
+            .expect("failed to run binary");
+        assert!(help.status.success(), "{flag} failed");
+        let help_out = String::from_utf8_lossy(&help.stdout);
+        assert!(
+            help_out.contains("https://github.com/rust-works/airmate"),
+            "{flag} stdout: {help_out}"
+        );
+        for removed in ["serve", "env", "fields"] {
+            assert!(
+                !help_out
+                    .lines()
+                    .any(|l| l.trim_start().starts_with(removed)),
+                "removed subcommand `{removed}` should not be listed in {flag}:\n{help_out}"
+            );
+        }
+    }
+
+    // `omni-dev ai gateway help <removed>` also shows the full notice and link.
+    for removed in ["serve", "env", "fields"] {
+        let sub_help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(["ai", "gateway", "help", removed])
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .output()
+            .expect("failed to run binary");
+        assert!(sub_help.status.success(), "help {removed} failed");
+        let sub_help_out = String::from_utf8_lossy(&sub_help.stdout);
+        assert!(
+            sub_help_out.contains("https://github.com/rust-works/airmate"),
+            "help {removed} stdout: {sub_help_out}"
+        );
+    }
+
+    // Bare `omni-dev ai gateway` (with or without extra args) and all removed
+    // subcommands write the notice to stderr ONLY (empty stdout) and exit
+    // non-zero, bypassing `--profile` and `OMNI_DEV_PROFILE`.
+    for args in [
+        &["ai", "gateway"][..],
+        &["ai", "gateway", "--port", "9997"][..],
+        &["--profile", "nonexistent-profile", "ai", "gateway"][..],
+        &["ai", "gateway", "serve"][..],
+        &[
+            "ai",
+            "gateway",
+            "serve",
+            "--port",
+            "9997",
+            "--upstream-url",
+            "http://localhost:11434",
+        ][..],
+        &["ai", "gateway", "serve", "--help"][..],
+        &["ai", "gateway", "serve", "--profile"][..],
+        &["--profile", "nonexistent-profile", "ai", "gateway", "serve"][..],
+        &["ai", "gateway", "env"][..],
+        &["ai", "gateway", "env", "--format", "json", "--port", "9997"][..],
+        &["ai", "gateway", "env", "--help"][..],
+        &["--profile", "nonexistent-profile", "ai", "gateway", "env"][..],
+        &["ai", "gateway", "fields"][..],
+        &["ai", "gateway", "fields", "--help"][..],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(args)
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .env("OMNI_DEV_PROFILE", "nonexistent-profile")
+            .output()
+            .expect("failed to run binary");
+        assert!(!output.status.success(), "{args:?} must exit non-zero");
+        assert!(
+            output.stdout.is_empty(),
+            "{args:?} must write nothing to stdout (got {:?})",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("The Anthropic gateway has been removed from omni-dev."),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("https://github.com/rust-works/airmate"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("cargo install --git https://github.com/rust-works/airmate airmate"),
+            "{args:?}: {stderr}"
+        );
+    }
+}

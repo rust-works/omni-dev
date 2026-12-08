@@ -193,11 +193,6 @@ name = "omni-dev-mcp"
 path = "src/mcp_server.rs"
 required-features = ["mcp"]
 
-[[bin]]
-name = "anthropic-api-drift"
-path = "src/bin/anthropic_api_drift.rs"
-required-features = []
-
 [lints.rust]
 unsafe_code = "deny"
 # Custom cfgs declared so `cargo check`/`cargo test` don't warn on them.
