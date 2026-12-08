@@ -18,7 +18,7 @@ use rmcp::{
 };
 use serde_json::json;
 
-use crate::resources;
+use crate::resources::{self, Resource as EmbeddedResource};
 
 /// A parsed omni-dev resource URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,22 +72,18 @@ impl ResourceUri {
     }
 }
 
-/// Comma-separated spec short-names (without the `specs/` prefix) for use in
-/// MCP `unknown spec` errors.
-fn specs_only_csv() -> String {
-    resources::ids()
-        .filter_map(|id| id.strip_prefix("specs/"))
+/// Comma-separated spec short-names (without the `specs/` prefix) from `registry`.
+fn specs_only_csv_from(registry: &[EmbeddedResource]) -> String {
+    registry
+        .iter()
+        .filter_map(|r| r.id.strip_prefix("specs/"))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// The static catalogue of resource templates omni-dev advertises.
-///
-/// Returned by `list_resource_templates`. URIs are RFC 6570 templates; the
-/// placeholders match the identifiers [`ResourceUri::parse`] understands.
-/// Returns an empty list when no embedded specs are registered.
-pub fn resource_templates() -> Vec<ResourceTemplate> {
-    let known = specs_only_csv();
+/// Builds the resource template catalogue for `registry`.
+fn resource_templates_from(registry: &[EmbeddedResource]) -> Vec<ResourceTemplate> {
+    let known = specs_only_csv_from(registry);
     if known.is_empty() {
         return Vec::new();
     }
@@ -98,6 +94,15 @@ pub fn resource_templates() -> Vec<ResourceTemplate> {
             ))
             .with_mime_type("text/markdown"),
     ]
+}
+
+/// The static catalogue of resource templates omni-dev advertises.
+///
+/// Returned by `list_resource_templates`. URIs are RFC 6570 templates; the
+/// placeholders match the identifiers [`ResourceUri::parse`] understands.
+/// Returns an empty list when no embedded specs are registered.
+pub fn resource_templates() -> Vec<ResourceTemplate> {
+    resource_templates_from(resources::REGISTRY)
 }
 
 /// Resources surfaced by `list_resources`.
@@ -133,13 +138,17 @@ fn template_to_resource(tpl: ResourceTemplate) -> Resource {
     resource
 }
 
-/// Resolves a parsed URI into [`ReadResourceResult`] contents.
-pub async fn read_resource(uri: &ResourceUri, raw_uri: &str) -> Result<ReadResourceResult> {
+/// Resolves a parsed URI against `registry`.
+fn read_resource_from(
+    uri: &ResourceUri,
+    raw_uri: &str,
+    registry: &[EmbeddedResource],
+) -> Result<ReadResourceResult> {
     match uri {
         ResourceUri::Specs { name } => {
             let full_id = format!("specs/{name}");
-            let resource = resources::get(&full_id).ok_or_else(|| {
-                let known = specs_only_csv();
+            let resource = registry.iter().find(|r| r.id == full_id).ok_or_else(|| {
+                let known = specs_only_csv_from(registry);
                 if known.is_empty() {
                     anyhow::anyhow!("unknown spec `{name}` (no embedded specs are registered)")
                 } else {
@@ -153,6 +162,11 @@ pub async fn read_resource(uri: &ResourceUri, raw_uri: &str) -> Result<ReadResou
             .with_mime_type(resource.mime_type)]))
         }
     }
+}
+
+/// Resolves a parsed URI into [`ReadResourceResult`] contents.
+pub async fn read_resource(uri: &ResourceUri, raw_uri: &str) -> Result<ReadResourceResult> {
+    read_resource_from(uri, raw_uri, resources::REGISTRY)
 }
 
 /// Converts a URI-lookup failure into a protocol-level `resource_not_found`.
@@ -180,6 +194,12 @@ pub fn list_resource_templates_result() -> ListResourceTemplatesResult {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    const SAMPLE_REGISTRY: &[EmbeddedResource] = &[EmbeddedResource {
+        id: "specs/example",
+        content: "# Example Spec\n",
+        mime_type: "text/markdown",
+    }];
 
     #[test]
     fn parse_omni_dev_specs_uri() {
@@ -230,17 +250,32 @@ mod tests {
     }
 
     #[test]
+    fn resource_templates_from_advertises_registered_specs() {
+        let templates = resource_templates_from(SAMPLE_REGISTRY);
+        assert_eq!(templates.len(), 1);
+        assert_eq!(templates[0].uri_template, "omni-dev://specs/{name}");
+        assert!(templates[0]
+            .description
+            .as_deref()
+            .unwrap()
+            .contains("example"));
+        assert_eq!(templates[0].mime_type.as_deref(), Some("text/markdown"));
+    }
+
+    #[test]
     fn template_to_resource_preserves_optional_fields() {
         let tpl = ResourceTemplate::new("omni-dev://specs/{name}", "omni_dev_spec")
             .with_title("Spec")
             .with_description("desc")
-            .with_mime_type("text/markdown");
+            .with_mime_type("text/markdown")
+            .with_icons(vec![rmcp::model::Icon::new("https://example.com/icon.png")]);
         let res = template_to_resource(tpl);
         assert_eq!(res.uri, "omni-dev://specs/{name}");
         assert_eq!(res.name, "omni_dev_spec");
         assert_eq!(res.title.as_deref(), Some("Spec"));
         assert_eq!(res.description.as_deref(), Some("desc"));
         assert_eq!(res.mime_type.as_deref(), Some("text/markdown"));
+        assert_eq!(res.icons.as_ref().map(Vec::len), Some(1));
     }
 
     #[test]
@@ -248,6 +283,33 @@ mod tests {
         let err = not_found("jira://issue/X-1", "unknown URI scheme");
         assert!(err.message.contains("resource_not_found"));
         assert_eq!(err.data, Some(json!({ "uri": "jira://issue/X-1" })));
+    }
+
+    #[test]
+    fn read_resource_from_resolves_and_reports_known_specs() {
+        let uri = ResourceUri::parse("omni-dev://specs/example").unwrap();
+        let result = read_resource_from(&uri, "omni-dev://specs/example", SAMPLE_REGISTRY).unwrap();
+        assert_eq!(result.contents.len(), 1);
+        match &result.contents[0] {
+            ResourceContents::TextResourceContents {
+                text,
+                mime_type,
+                uri: reply_uri,
+                ..
+            } => {
+                assert_eq!(text, "# Example Spec\n");
+                assert_eq!(mime_type.as_deref(), Some("text/markdown"));
+                assert_eq!(reply_uri, "omni-dev://specs/example");
+            }
+            other => panic!("expected text contents, got {other:?}"),
+        }
+
+        let missing = ResourceUri::parse("omni-dev://specs/missing").unwrap();
+        let err =
+            read_resource_from(&missing, "omni-dev://specs/missing", SAMPLE_REGISTRY).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("unknown spec `missing`"), "{msg}");
+        assert!(msg.contains("known: example"), "{msg}");
     }
 
     #[tokio::test]

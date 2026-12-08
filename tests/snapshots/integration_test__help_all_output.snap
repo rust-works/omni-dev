@@ -546,36 +546,36 @@ Options:
 
 ================================================================================
 
-omni-dev atlassian auth - Moved to jiraiya
+omni-dev atlassian auth - All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
-Moved to jiraiya
+All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
 Usage: auth
 
 
 ================================================================================
 
-omni-dev atlassian confluence - Moved to jiraiya
+omni-dev atlassian confluence - All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
-Moved to jiraiya
+All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
 Usage: confluence
 
 
 ================================================================================
 
-omni-dev atlassian convert - Moved to jiraiya
+omni-dev atlassian convert - All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
-Moved to jiraiya
+All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
 Usage: convert
 
 
 ================================================================================
 
-omni-dev atlassian jira - Moved to jiraiya
+omni-dev atlassian jira - All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
-Moved to jiraiya
+All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya
 
 Usage: jira
 

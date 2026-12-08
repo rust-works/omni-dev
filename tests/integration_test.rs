@@ -2402,13 +2402,18 @@ fn binary_route_draft_errors_precede_external_work() {
     }
 }
 
-/// An unusable instance URL is refused, naming the fix, before any request is
-/// sent: no scheme, a browser address on a Cloud site, and `http://` (#2279).
+/// `omni-dev atlassian` and its help point at jiraiya with `migrate` as the
+/// only visible subcommand; removed subcommands print the same notice and exit
+/// non-zero regardless of arguments, flags, or `--profile` / `OMNI_DEV_PROFILE`
+/// (#2298).
 #[test]
 fn binary_atlassian_notice_and_removed_subcommands() {
-    // Bare `omni-dev atlassian` shows the moved notice with the jiraiya link.
+    // Bare `omni-dev atlassian` shows the moved notice with the jiraiya link,
+    // even if `OMNI_DEV_PROFILE` names an unknown profile.
     let bare = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
         .arg("atlassian")
+        .env("OMNI_DEV_LOG_DISABLE", "1")
+        .env("OMNI_DEV_PROFILE", "nonexistent-profile")
         .output()
         .expect("failed to run binary");
     assert!(bare.status.success());
@@ -2422,26 +2427,46 @@ fn binary_atlassian_notice_and_removed_subcommands() {
         "stdout: {bare_out}"
     );
 
-    // `omni-dev atlassian --help` shows the notice and lists only `migrate`.
-    let help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
-        .args(["atlassian", "--help"])
+    // `omni-dev atlassian --help` and `-h` show the notice and list only `migrate`.
+    for flag in ["--help", "-h"] {
+        let help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(["atlassian", flag])
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .output()
+            .expect("failed to run binary");
+        assert!(help.status.success(), "{flag} failed");
+        let help_out = String::from_utf8_lossy(&help.stdout);
+        assert!(
+            help_out.contains("https://github.com/rust-works/jiraiya"),
+            "{flag} stdout: {help_out}"
+        );
+        assert!(help_out.contains("migrate"), "{flag} stdout: {help_out}");
+        for removed in ["jira", "confluence", "convert", "auth"] {
+            assert!(
+                !help_out
+                    .lines()
+                    .any(|l| l.trim_start().starts_with(removed)),
+                "removed subcommand `{removed}` should not be listed in {flag}:\n{help_out}"
+            );
+        }
+    }
+
+    // `omni-dev atlassian help <removed>` also shows the full notice and link.
+    let sub_help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+        .args(["atlassian", "help", "jira"])
+        .env("OMNI_DEV_LOG_DISABLE", "1")
         .output()
         .expect("failed to run binary");
-    assert!(help.status.success());
-    let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(sub_help.status.success());
+    let sub_help_out = String::from_utf8_lossy(&sub_help.stdout);
     assert!(
-        help_out.contains("https://github.com/rust-works/jiraiya"),
-        "stdout: {help_out}"
+        sub_help_out.contains("https://github.com/rust-works/jiraiya"),
+        "stdout: {sub_help_out}"
     );
-    assert!(help_out.contains("migrate"), "stdout: {help_out}");
-    for removed in ["jira", "confluence", "convert", "auth"] {
-        assert!(
-            !help_out
-                .lines()
-                .any(|l| l.trim_start().starts_with(removed)),
-            "removed subcommand `{removed}` should not be listed in help:\n{help_out}"
-        );
-    }
+    assert!(
+        sub_help_out.contains("omni-dev atlassian migrate secrets"),
+        "stdout: {sub_help_out}"
+    );
 
     // Removed subcommands with any args/flags print the moved notice and exit non-zero.
     for args in [
@@ -2453,6 +2478,23 @@ fn binary_atlassian_notice_and_removed_subcommands() {
             "https://example.atlassian.net",
             "search",
         ][..],
+        &[
+            "atlassian",
+            "jira",
+            "--profile",
+            "nonexistent-profile",
+            "read",
+            "PROJ-1",
+        ][..],
+        &[
+            "--profile",
+            "nonexistent-profile",
+            "atlassian",
+            "jira",
+            "read",
+            "PROJ-1",
+        ][..],
+        &["atlassian", "jira", "--profile"][..],
         &["atlassian", "jira", "--help"][..],
         &["atlassian", "confluence", "read", "12345"][..],
         &["atlassian", "convert", "to-adf", "file.md"][..],
@@ -2461,6 +2503,8 @@ fn binary_atlassian_notice_and_removed_subcommands() {
     ] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
             .args(args)
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .env("OMNI_DEV_PROFILE", "nonexistent-profile")
             .output()
             .expect("failed to run binary");
         assert!(!output.status.success(), "{args:?} must exit non-zero");
