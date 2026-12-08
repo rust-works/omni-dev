@@ -54,7 +54,7 @@ The `--` separator is mandatory: mcp-proxy treats everything after `--` as the w
 
 ### Environment variables JSON schema
 
-Declares the env vars the server understands. `required: []` is intentional — Glama's check only exercises `initialize` / `list_tools`, which the server answers without credentials. Tool calls that need credentials (Anthropic, OpenAI, Bedrock, Ollama, Datadog) fail at invocation time, not at startup.
+Declares the env vars the server understands. `required: []` is intentional — Glama's check only exercises `initialize` / `list_tools`, which the server answers without credentials. Tool calls that need credentials (Anthropic, OpenAI, Bedrock, Ollama, Jev) fail at invocation time, not at startup.
 
 ```json
 {
@@ -101,22 +101,6 @@ Declares the env vars the server understands. `required: []` is intentional — 
     },
     "CLAUDE_CODE_USE_BEDROCK": {
       "description": "Set to \"true\" to route AI calls through AWS Bedrock instead of the Anthropic API",
-      "type": "string"
-    },
-    "DATADOG_API_KEY": {
-      "description": "Override stored Datadog API key",
-      "type": "string"
-    },
-    "DATADOG_API_URL": {
-      "description": "Override site-derived URL for on-prem or proxied Datadog installs",
-      "type": "string"
-    },
-    "DATADOG_APP_KEY": {
-      "description": "Override stored Datadog application key",
-      "type": "string"
-    },
-    "DATADOG_SITE": {
-      "description": "Override stored Datadog site; defaults to datadoghq.com",
       "type": "string"
     },
     "OLLAMA_BASE_URL": {

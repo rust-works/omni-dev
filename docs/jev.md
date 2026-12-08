@@ -1655,14 +1655,13 @@ omni-dev retries both automatically:
 - Up to **3 retries** per request (4 attempts in total).
 - The backoff delay comes from, in order of preference:
   1. The `Retry-After` response header.
-  2. The `X-RateLimit-Reset` response header.
-  3. An exponential fallback, `2 ^ (attempt + 1)` seconds.
+  2. An exponential fallback, `2 ^ (attempt + 1)` seconds.
 - Each retry logs to stderr: `Rate limited (429). Retrying in {N}s (attempt {K})...`
   for 429, or `Server overloaded (529). Retrying in {N}s (attempt {K})...` for 529.
 
 No other status is retried. A 401 or 422 fails on the first attempt.
 
-Jev uses the REST-client timeouts shared with Datadog,
+Jev uses the shared REST-client timeouts (`src/utils/http.rs`),
 **not** the AI backends' 300 s `OMNI_DEV_AI_TIMEOUT_SECS`:
 
 | Variable                             | Purpose                                    | Default |

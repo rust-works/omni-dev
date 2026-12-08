@@ -80,7 +80,7 @@ ecosystem defaults are still applied (see below).
 
 ## Credential Profiles
 
-Backend credentials (Datadog, Snowflake, Claude/AI, and the
+Backend credentials (Snowflake, Jev, Claude/AI, and the
 `claude-cli` knobs) are read as environment variables, with a fallback to the
 `env` map in `~/.omni-dev/settings.json`:
 
@@ -88,7 +88,7 @@ Backend credentials (Datadog, Snowflake, Claude/AI, and the
 {
   "env": {
     "CLAUDE_API_KEY": "sk-...",
-    "DATADOG_SITE": "datadoghq.com"
+    "TYPESAFE_API_KEY": "..."
   }
 }
 ```
@@ -97,37 +97,34 @@ The lookup order for every such variable is **process environment first, then
 the `settings.json` `env` map** — so exported shell / CI variables always win
 and secret injection is unaffected.
 
-Because the `env` map holds secrets, the `auth login` / `logout` flows write
-the file `0600` inside a `0700` `~/.omni-dev/` and re-tighten it on every
-write (`Settings::upsert_env_vars` / `Settings::remove_env_vars` in
-`src/utils/settings.rs`).
+Because the `env` map holds secrets, keep `~/.omni-dev/settings.json` `0600`
+inside a `0700` `~/.omni-dev/` (any helper write through
+`Settings::upsert_env_vars` / `Settings::remove_env_vars` in
+`src/utils/settings.rs` re-tightens those permissions on every write).
 
 ### Selecting a profile
 
 A **profile** is a named `env` bundle, letting one machine hold several
-credential sets (e.g. a `work` vs a `staging` Datadog org) and pick one
+credential sets (e.g. a `work` vs a `personal` AI or Snowflake account) and pick one
 per invocation — the same model as the AWS CLI's `--profile`. Profiles live in a
 `profiles` map alongside the base `env`:
 
 ```json
 {
   "env": {
-    "CLAUDE_API_KEY": "sk-...",
-    "DATADOG_SITE": "datadoghq.com"
+    "CLAUDE_API_KEY": "sk-..."
   },
   "profiles": {
     "work": {
       "env": {
-        "DATADOG_SITE": "datadoghq.com",
-        "DATADOG_API_KEY": "...",
-        "DATADOG_APP_KEY": "..."
+        "CLAUDE_API_KEY": "sk-work-...",
+        "SNOWFLAKE_ACCOUNT": "acme-prod"
       }
     },
-    "eu": {
+    "staging": {
       "env": {
-        "DATADOG_SITE": "datadoghq.eu",
-        "DATADOG_API_KEY": "...",
-        "DATADOG_APP_KEY": "..."
+        "CLAUDE_API_KEY": "sk-staging-...",
+        "SNOWFLAKE_ACCOUNT": "acme-staging"
       }
     }
   }
@@ -138,23 +135,20 @@ Select a profile two ways (the flag wins over the env var, mirroring
 `--profile` / `AWS_PROFILE`):
 
 ```bash
-omni-dev --profile work datadog monitor list         # global --profile flag
-OMNI_DEV_PROFILE=work omni-dev datadog monitor list  # OMNI_DEV_PROFILE env var
+omni-dev --profile work snowflake sessions         # global --profile flag
+OMNI_DEV_PROFILE=work omni-dev snowflake sessions  # OMNI_DEV_PROFILE env var
 ```
 
 (Existing Atlassian profiles in `settings.json` are preserved so
 `omni-dev atlassian migrate secrets` can copy them to
-[jiraiya](https://github.com/rust-works/jiraiya).)
+[jiraiya](https://github.com/rust-works/jiraiya); existing `DATADOG_*` entries
+are left untouched and can be deleted manually after moving to
+[pup](https://github.com/DataDog/pup).)
 
 ### Populating a profile
 
-The `auth login` flow writes to the profile that is active when it runs:
-`omni-dev --profile work datadog auth login`
-stores the credentials under `profiles.work.env` — exactly where a later
-`--profile work` invocation will look for them. `datadog auth logout` removes
-credentials from the active profile's `env` only, leaving the base map and
-other profiles untouched. With no profile active, both target the base `env`
-map as before (issue #1116).
+Edit `~/.omni-dev/settings.json` directly (keeping permissions `0600`) to add
+or remove keys under `env` or `profiles.<name>.env` (issue #1116).
 
 ### Resolution rules
 

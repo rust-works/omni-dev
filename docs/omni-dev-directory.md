@@ -39,7 +39,7 @@ chain — see [settings.json](#settingsjson).
 | `models.yaml` | AI model catalog overrides | YAML | project / user / embedded | Chain B | [`src/claude/model_config.rs:178`](../src/claude/model_config.rs#L178) |
 | `context/feature-contexts/*.yaml` | Per-feature AI prompt context fragments | YAML | inside the active `.omni-dev/` (plus `local/` override) | Chain A (variant) | [`src/claude/context/discovery.rs:502`](../src/claude/context/discovery.rs#L502) |
 | `local/<any>` | Gitignored personal overrides for any of the above | follows the underlying file | personal | top of Chain A | [`src/claude/context/discovery.rs:44`](../src/claude/context/discovery.rs#L44) |
-| `~/.omni-dev/settings.json` | API credentials and env-var fallbacks (Datadog / AI / legacy Atlassian keys for migration); written `0600` inside a `0700` dir | JSON | user (home) only | none — single path | [`src/utils/settings.rs:130`](../src/utils/settings.rs#L130) |
+| `~/.omni-dev/settings.json` | API credentials and env-var fallbacks (AI / Jev / Snowflake / legacy Atlassian keys for migration); written `0600` inside a `0700` dir | JSON | user (home) only | none — single path | [`src/utils/settings.rs:130`](../src/utils/settings.rs#L130) |
 
 Missing files are not an error. Each loader falls through to a lower-precedence
 tier (or to the embedded default, where one exists) and omni-dev continues.
@@ -111,8 +111,8 @@ project-scoped equivalent, and no XDG fallback. This is intentional:
 credentials are personal and should never be checked into a project's
 `.omni-dev/`.
 
-All writes go through `Settings::upsert_env_vars_in` /
-`Settings::remove_env_vars_in` (the Datadog `auth login` / `logout` flows). When a profile is active they target that profile's `env`
+Programmatic writes go through `Settings::upsert_env_vars_in` /
+`Settings::remove_env_vars_in`. When a profile is active they target that profile's `env`
 map, mirroring read-side resolution (issue #1116); otherwise they target the
 base `env` map. Because the `env` maps hold credentials, the file is created
 `0600` inside a `0700`
@@ -267,18 +267,12 @@ Minimal valid example:
 }
 ```
 
-Recognised keys written by built-in flows:
-
-| Key | Written by | Read by |
-|---|---|---|
-| `DATADOG_API_KEY` | `omni-dev datadog auth login` ([`src/datadog/auth.rs:195`](../src/datadog/auth.rs#L195)) | [`load_credentials`](../src/datadog/auth.rs#L85) |
-| `DATADOG_APP_KEY` | same | same |
-| `DATADOG_SITE` | same | same |
-
 Existing `ATLASSIAN_*` keys written by earlier omni-dev releases remain intact
 in `env` / `profiles.*.env` and are read by `omni-dev atlassian migrate secrets`
 ([`src/atlassian/migrate.rs`](../src/atlassian/migrate.rs)) when copying
-settings to [jiraiya](https://github.com/rust-works/jiraiya).
+settings to [jiraiya](https://github.com/rust-works/jiraiya). Existing
+`DATADOG_*` keys written by earlier releases are likewise left untouched and
+can be deleted manually after moving to [pup](https://github.com/DataDog/pup).
 
 Any other environment variable consulted via `Settings::get_env_var` can also
 be set under the same `env` map (including API keys for `CLAUDE_API_KEY`,

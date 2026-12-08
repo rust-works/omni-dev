@@ -12,7 +12,7 @@ Common issues and solutions when using omni-dev.
 6. [Git Repository Issues](#git-repository-issues)
 7. [Command Line Issues](#command-line-issues)
 8. [Atlassian Integration (moved to jiraiya)](#atlassian-integration-moved-to-jiraiya)
-9. [Datadog Integration Issues](#datadog-integration-issues)
+9. [Datadog Integration (removed — use `pup`)](#datadog-integration-removed--use-pup)
 10. [MCP Server Issues](#mcp-server-issues)
 11. [`claude-cli` Backend Issues](#claude-cli-backend-issues)
 12. [Getting Help](#getting-help)
@@ -651,50 +651,14 @@ All Jira, Confluence, JFM, and Atlassian authentication functionality moved to
 [migrating from omni-dev guide](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md)
 for renamed commands, flags, environment variables, and troubleshooting.
 
-## Datadog Integration Issues
+## Datadog Integration (removed — use `pup`)
 
-### Error: `Datadog: missing API key / APP key`
-
-**Cause**: Datadog requires both keys (an API key authenticates the source,
-an APP key scopes the user). Missing either fails.
-
-```bash
-# Interactive
-omni-dev datadog auth login
-
-# Environment variables (override the settings file)
-export DATADOG_API_KEY=...
-export DATADOG_APP_KEY=...
-export DATADOG_SITE=datadoghq.com   # or datadoghq.eu, us3.datadoghq.com, etc.
-
-# Verify
-omni-dev datadog auth status
-```
-
-### Error: `403 Forbidden` from a Datadog endpoint
-
-The site is wrong. Datadog accounts are bound to a region; an EU account
-will return 403 against `datadoghq.com`. Check the URL of the Datadog UI you
-log into in the browser:
-
-| Browser URL host          | `DATADOG_SITE`        |
-|---------------------------|-----------------------|
-| `app.datadoghq.com`       | `datadoghq.com` (default) |
-| `app.datadoghq.eu`        | `datadoghq.eu`        |
-| `app.us3.datadoghq.com`   | `us3.datadoghq.com`   |
-| `app.us5.datadoghq.com`   | `us5.datadoghq.com`   |
-| `app.ap1.datadoghq.com`   | `ap1.datadoghq.com`   |
-| `app.ddog-gov.com`        | `ddog-gov.com`        |
-
-For on-prem / proxied installs, set `DATADOG_API_URL` to the full base URL
-(it overrides the site-derived URL entirely).
-
-### Error: `429 Too Many Requests`
-
-omni-dev honours `Retry-After` and Datadog's `X-RateLimit-Reset` headers.
-When retries are exhausted, the error message includes the rate-limit
-headers so you can see the window. Either back off and retry, or split your
-query into smaller windows.
+Datadog functionality has been removed from omni-dev in favour of Datadog's own
+CLI, [pup](https://github.com/DataDog/pup), and
+[Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/).
+Authenticate with `pup auth login` or set `DD_API_KEY`, `DD_APP_KEY`, and
+`DD_SITE` (replacing `DATADOG_API_KEY`, `DATADOG_APP_KEY`, and `DATADOG_SITE`),
+and see [User Guide — Datadog (removed — use `pup`)](user-guide.md#datadog-removed--use-pup).
 
 ## MCP Server Issues
 

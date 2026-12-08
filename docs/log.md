@@ -104,8 +104,8 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
 | `--until <DUR_OR_TS>` | Upper time bound: same forms as `--since` (a relative value means that long ago). Pair with `--since` for a bounded window. |
 | `--method <METHOD>` | HTTP method (case-insensitive). |
 | `--status <STATUS>` | Exact (`200`), class (`5xx`), comma list (`4xx,5xx`), comparison (`>=400`), or a legacy Drive-mutation status such as `blocked` (exact, case-insensitive; comma list accepted). Same values as `status:` in `--query`. |
-| `--service <NAME>` | `datadog`, `browser-bridge`, `snowflake`, `transcript`, `anthropic`, `bedrock`, `openai`, `ollama`, `claude-cli` (and legacy `jira`/`confluence` records from older runs). |
-| `--command <PATH>` | Resolved command-path prefix on whole segments, e.g. `"datadog monitor list"`. |
+| `--service <NAME>` | `jev`, `browser-bridge`, `snowflake`, `transcript`, `anthropic`, `bedrock`, `openai`, `ollama`, `claude-cli` (and legacy `datadog`/`jira`/`confluence` records from older runs). |
+| `--command <PATH>` | Resolved command-path prefix on whole segments, e.g. `"ai jev route"`. |
 | `--url <SUBSTR>` | Substring of the request URL. |
 | `--grep <REGEX>` | Regular expression against the raw JSON line. |
 | `--fuzzy <TOKEN>` | Substring of the raw line; repeatable, AND-ed. |
@@ -168,7 +168,7 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
 
 ```bash
 omni-dev log --query 'kind:http AND (status:5xx OR method:POST)'
-omni-dev log --query 'service:datadog -status:2xx'     # datadog requests that did not 2xx
+omni-dev log --query 'service:jev -status:2xx'         # jev requests that did not 2xx
 omni-dev log --query 'elapsed:>1000'                   # requests slower than 1s
 omni-dev log --query 'kind:invocation exit_code:>0'    # failed runs
 ```
@@ -182,8 +182,8 @@ omni-dev log -n 20
 # Server errors in the last two hours.
 omni-dev log --since 2h --status 5xx
 
-# Slow datadog requests (native — no jq needed).
-omni-dev log --service datadog --query 'elapsed:>1000'
+# Slow Jev requests (native — no jq needed).
+omni-dev log --service jev --query 'elapsed:>1000'
 
 # A bounded historical window.
 omni-dev log --since 2026-07-01 --until 2026-07-02
@@ -192,7 +192,7 @@ omni-dev log --since 2026-07-01 --until 2026-07-02
 omni-dev log --id 0001718000000-0a1b2c3d4e5f6071
 
 # Compose with jq for anything not directly expressible.
-omni-dev log -o json --service datadog | jq 'select(.status_code == 429)'
+omni-dev log -o json --service jev | jq 'select(.status_code == 429)'
 
 # Follow live.
 omni-dev log -f --service browser-bridge

@@ -22,9 +22,9 @@ Complete documentation for omni-dev - the intelligent Git commit message toolkit
 
 - **[User Guide - Atlassian (moved to jiraiya)](user-guide.md#atlassian-moved-to-jiraiya)** - Jira, Confluence, JFM, and ADF functionality moved to [rust-works/jiraiya](https://github.com/rust-works/jiraiya); `omni-dev atlassian migrate secrets` copies your connection settings across
 
-### Datadog Integration
+### Datadog Integration (removed — use `pup`)
 
-- **[Datadog Guide](datadog.md)** - Authentication, metrics, monitors, dashboards, logs, events, SLOs, downtimes, hosts; CLI and MCP forms
+- **[User Guide - Datadog (removed — use `pup`)](user-guide.md#datadog-removed--use-pup)** - Datadog CLI and MCP functionality was removed in favour of [DataDog/pup](https://github.com/DataDog/pup) and [Datadog's MCP server](https://www.datadoghq.com/product/ai/mcp-server/)
 
 ### Gmail and Drive (moved to gwi)
 
@@ -149,7 +149,7 @@ Each file in [`plan/`](plan/) carries a `**Status:**` header (`Built`, `In Progr
 | **Workflow Integration** | [User Guide - Workflows](user-guide.md#workflows) | [Examples - Enterprise](examples.md#enterprise-monorepo) |
 | **Configuration Quality** | [Best Practices](configuration-best-practices.md) | [Config Internals](plan/config-internals.md) |
 | **Atlassian (jiraiya)** | [User Guide - Atlassian (moved to jiraiya)](user-guide.md#atlassian-moved-to-jiraiya) | [rust-works/jiraiya](https://github.com/rust-works/jiraiya) · [Migrating from omni-dev](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md) |
-| **Datadog Integration** | [Datadog Guide](datadog.md) | [User Guide - Datadog](user-guide.md#datadog-integration) · [README - Datadog](../README.md#-datadog-integration-read-only) |
+| **Datadog (removed — use `pup`)** | [User Guide - Datadog](user-guide.md#datadog-removed--use-pup) | [DataDog/pup](https://github.com/DataDog/pup) · [Datadog MCP server](https://www.datadoghq.com/product/ai/mcp-server/) |
 | **Gmail and Drive (gwi)** | [ADR-0095](adrs/adr-0095.md) | [gwi extraction plan](plan/gwi-extraction.md) · [User Guide - Gmail and Drive](user-guide.md#gmail-and-drive-moved-to-gwi) · [README - Gmail and Drive](../README.md#-gmail-and--drive-moved-to-gwi) |
 | **MCP Server** | [MCP Reference](mcp.md) | [README - MCP Server](../README.md#-mcp-server) |
 | **Worktrees View** | [Worktrees Service](worktrees-service.md) | [ADR-0040](adrs/adr-0040.md) · [README - Worktrees](../README.md#️-worktrees) |

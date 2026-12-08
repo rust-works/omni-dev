@@ -105,7 +105,7 @@ combined router in
 
 ```rust
 tool_router: Self::git_tool_router()
-    + Self::datadog_tool_router()
+    + Self::jev_tool_router()
     + ...
     + Self::foo_tool_router(),
 ```
@@ -157,9 +157,9 @@ transport and call it through a real `rmcp` client — see
 [`tests/mcp_integration_test.rs`](../../tests/mcp_integration_test.rs)
 (the `TestRepo` fixture and `tokio::io::duplex()` transport).
 
-**Tools that hit external APIs** (e.g. Datadog) test the underlying client
+**Tools that hit external APIs** (e.g. Jev) test the underlying client
 layer against a `wiremock::MockServer`, not the MCP handler itself — see
-[`src/mcp/datadog_tools.rs`](../../src/mcp/datadog_tools.rs). This avoids
+[`src/jev/client.rs`](../../src/jev/client.rs). This avoids
 needing credentials in CI.
 
 ## Gotchas
