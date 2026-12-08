@@ -217,4 +217,15 @@ mod tests {
             "poll should end near the {budget:?} budget, took {elapsed:?}"
         );
     }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn spawn_detached_rejects_empty_service_selection() {
+        let err = spawn_detached(
+            Path::new("/nonexistent/daemon.sock"),
+            &ServiceSelection::None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("airmate"), "{err}");
+    }
 }

@@ -37,12 +37,17 @@ pub struct RestartCommand {
 impl RestartCommand {
     /// Executes the restart command.
     pub async fn execute(self) -> Result<()> {
-        // Validate an explicit `--services` flag before stopping any running
-        // daemon so `--services anthropic-gateway` fails fast without taking a
-        // live daemon down (#2302).
-        if !self.services.is_empty() {
-            ServiceSelection::resolve(&self.services, None).ensure_launchable()?;
-        }
+        // Resolve and validate an explicit `--services` flag once, before
+        // stopping any running daemon, so `--services anthropic-gateway` fails
+        // fast without taking a live daemon down and mixed lists warn once
+        // (#2302).
+        let explicit_services = if self.services.is_empty() {
+            None
+        } else {
+            let resolved = ServiceSelection::resolve(&self.services, None);
+            resolved.ensure_launchable()?;
+            Some(resolved)
+        };
         let socket_path = server::resolve_socket(self.socket)?;
         let client = DaemonClient::new(&socket_path);
         // Read the current status *before* shutdown so an omitted `--services`
@@ -77,7 +82,10 @@ impl RestartCommand {
             #[cfg(not(target_os = "linux"))]
             control::wait_until_down(&socket_path).await?;
         }
-        let services = resolve_services(&self.services, running.as_ref());
+        let services = match explicit_services {
+            Some(resolved) => resolved,
+            None => resolve_services(&[], running.as_ref()),
+        };
         services.ensure_launchable()?;
         // On macOS `launch` re-bootstraps via `install_and_load`, which already
         // boots out any prior agent before bootstrapping. Do *not* boot out
@@ -259,5 +267,55 @@ mod tests {
             resolve_services(&[], Some(&gateway_only)),
             ServiceSelection::None
         );
+    }
+
+    #[tokio::test]
+    async fn restart_rejects_explicit_gateway_only_selection_fast() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = RestartCommand {
+            socket: Some(dir.path().join("absent.sock")),
+            services: vec![DaemonServiceKind::Gateway],
+        }
+        .execute()
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("anthropic-gateway"), "{msg}");
+        assert!(msg.contains("airmate"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn restart_stops_empty_selection_daemon_and_refuses_to_relaunch_as_all() {
+        use crate::daemon::registry::ServiceRegistry;
+        use crate::daemon::server::DaemonOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let mut registry = ServiceRegistry::new();
+        registry.set_hosts_all(false);
+        let server_socket = socket.clone();
+        let handle = tokio::spawn(async move {
+            server::run(
+                registry,
+                DaemonOptions {
+                    socket_path: server_socket,
+                },
+            )
+            .await
+        });
+        control::wait_until_ready(&socket).await.unwrap();
+
+        let err = RestartCommand {
+            socket: Some(socket.clone()),
+            services: vec![],
+        }
+        .execute()
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("anthropic-gateway"), "{msg}");
+        assert!(msg.contains("airmate"), "{msg}");
+        // The old daemon was shut down cleanly instead of being relaunched as `All`.
+        handle.await.unwrap().unwrap();
     }
 }
