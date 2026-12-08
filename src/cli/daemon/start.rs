@@ -36,16 +36,40 @@ pub struct StartCommand {
 impl StartCommand {
     /// Executes the start command.
     pub async fn execute(self) -> Result<()> {
+        // Validate the resolved service selection before probing the socket so
+        // `--services anthropic-gateway` fails loudly even if a daemon is
+        // already running or socket-activated (#2302).
+        let services = ServiceSelection::from_flag_or_env(&self.services);
+        services.ensure_launchable()?;
         let socket_path = server::resolve_socket(self.socket)?;
         if DaemonClient::new(&socket_path).ping().await.is_ok() {
             println!("daemon already running (socket {})", socket_path.display());
             return Ok(());
         }
-        let services = ServiceSelection::from_flag_or_env(&self.services);
-        services.ensure_launchable()?;
         control::launch(&socket_path, &services)?;
         control::wait_until_ready(&socket_path).await?;
         println!("daemon started (socket {})", socket_path.display());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn start_rejects_gateway_only_selection_before_probing_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = StartCommand {
+            socket: Some(dir.path().join("absent.sock")),
+            services: vec![DaemonServiceKind::Gateway],
+        }
+        .execute()
+        .await
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("anthropic-gateway"), "{msg}");
+        assert!(msg.contains("airmate"), "{msg}");
     }
 }

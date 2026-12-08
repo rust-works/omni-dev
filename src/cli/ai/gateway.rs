@@ -31,7 +31,8 @@ Install it with:
     about = REMOVED_ABOUT,
     long_about = REMOVED_NOTICE,
     subcommand_precedence_over_arg = true,
-    args_conflicts_with_subcommands = true
+    args_conflicts_with_subcommands = true,
+    ignore_errors = true
 )]
 pub struct GatewayCommand {
     /// Ignored; the Anthropic gateway has been removed in favour of `airmate`.
@@ -135,6 +136,7 @@ mod tests {
                 "--port",
                 "9997",
             ][..],
+            &["ai", "gateway", "--profile"][..],
         ] {
             let cli = parse(args);
             assert!(

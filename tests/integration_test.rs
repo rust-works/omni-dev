@@ -2697,6 +2697,7 @@ fn binary_ai_gateway_notice_and_removed_subcommands() {
     for args in [
         &["ai", "gateway"][..],
         &["ai", "gateway", "--port", "9997"][..],
+        &["ai", "gateway", "--profile"][..],
         &["--profile", "nonexistent-profile", "ai", "gateway"][..],
         &["ai", "gateway", "serve"][..],
         &[
