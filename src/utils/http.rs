@@ -163,14 +163,18 @@ where
     }
 }
 
-/// Waits before retrying a retryable (429, or a caller-recognised
-/// equivalent) response.
+/// Computes the backoff delay (seconds) for a retryable response.
 ///
 /// Consults `Retry-After`, then falls back to exponential backoff
 /// (`DEFAULT_RETRY_DELAY_SECS ^ (attempt + 1)`).
+fn retry_delay(headers: &reqwest::header::HeaderMap, attempt: u32) -> u64 {
+    header_u64(headers, "Retry-After").unwrap_or_else(|| DEFAULT_RETRY_DELAY_SECS.pow(attempt + 1))
+}
+
+/// Waits before retrying a retryable (429, or a caller-recognised
+/// equivalent) response.
 async fn wait_for_retry(headers: &reqwest::header::HeaderMap, status: u16, attempt: u32) {
-    let delay = header_u64(headers, "Retry-After")
-        .unwrap_or_else(|| DEFAULT_RETRY_DELAY_SECS.pow(attempt + 1));
+    let delay = retry_delay(headers, attempt);
     eprintln!("{}", retry_notice(status, delay, attempt));
     tokio::time::sleep(Duration::from_secs(delay)).await;
 }
@@ -398,6 +402,35 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(resp.status().as_u16(), 403);
+    }
+
+    // ── retry_delay ──────────────────────────────────────────────────────
+
+    #[test]
+    fn retry_delay_uses_numeric_retry_after() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("Retry-After", "7".parse().unwrap());
+        assert_eq!(retry_delay(&headers, 0), 7);
+        assert_eq!(retry_delay(&headers, 2), 7);
+    }
+
+    #[test]
+    fn retry_delay_falls_back_to_exponential_backoff_and_ignores_x_ratelimit_reset() {
+        let empty = reqwest::header::HeaderMap::new();
+        assert_eq!(retry_delay(&empty, 0), 2);
+        assert_eq!(retry_delay(&empty, 1), 4);
+        assert_eq!(retry_delay(&empty, 2), 8);
+
+        let mut non_numeric = reqwest::header::HeaderMap::new();
+        non_numeric.insert(
+            "Retry-After",
+            "Wed, 21 Oct 2026 07:28:00 GMT".parse().unwrap(),
+        );
+        assert_eq!(retry_delay(&non_numeric, 1), 4);
+
+        let mut legacy = reqwest::header::HeaderMap::new();
+        legacy.insert("X-RateLimit-Reset", "42".parse().unwrap());
+        assert_eq!(retry_delay(&legacy, 0), 2);
     }
 
     // ── retry_notice ─────────────────────────────────────────────────────
