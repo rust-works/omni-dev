@@ -5,7 +5,6 @@ pub(crate) mod awake_clock;
 pub(crate) mod browser_command;
 pub mod env;
 pub(crate) mod http;
-pub(crate) mod path;
 pub mod preflight;
 pub mod secret;
 pub mod secret_env;

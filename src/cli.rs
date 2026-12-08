@@ -10,7 +10,6 @@ pub mod browser;
 pub mod commands;
 pub mod completions;
 pub mod config;
-pub(crate) mod confirm;
 // The daemon and the Snowflake client (which talks to the daemon over its
 // Unix-domain control socket) are Unix-only; on Windows they run only under WSL2,
 // and a native (non-WSL) Windows port is future work (#1363).
@@ -49,7 +48,7 @@ pub use crate::claude::backend::AiBackend;
 #[derive(Parser)]
 #[command(name = "omni-dev")]
 #[command(
-    about = "AI-powered git commit rewriter, PR generator, and MCP server for Jira, Confluence, and Datadog.",
+    about = "AI-powered git commit rewriter, PR generator, and MCP server for git and Datadog.",
     long_about = None
 )]
 // `-V` shows the bare crate version; `--version` adds git provenance (commit,
@@ -86,7 +85,11 @@ pub enum Commands {
     Commands(commands::CommandsCommand),
     /// Configuration and model information.
     Config(config::ConfigCommand),
-    /// Atlassian: JIRA and Confluence operations.
+    /// Atlassian functionality has moved to jiraiya.
+    #[command(
+        about = "All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya",
+        long_about = atlassian::MOVED_NOTICE,
+    )]
     Atlassian(atlassian::AtlassianCommand),
     /// Browser bridge: drive authenticated requests through a browser tab.
     Browser(browser::BrowserCommand),
@@ -192,7 +195,7 @@ impl Commands {
             Self::Ai(ai_cmd) => ai_cmd.execute().await,
             Self::Git(git_cmd) => git_cmd.execute().await,
             Self::Commands(commands_cmd) => commands_cmd.execute(),
-            Self::Atlassian(cmd) => cmd.execute().await, // patchcov: coverage ignore-line reason="process-bound: the command opens a real network or daemon connection, or reads the real stdin and credentials, so a test cannot dispatch it; each command is covered through its own run_* seams"
+            Self::Atlassian(cmd) => cmd.execute(),
             Self::Browser(cmd) => cmd.execute().await,
             #[cfg(unix)]
             Self::Daemon(cmd) => cmd.execute().await,
@@ -338,7 +341,7 @@ mod tests {
             "ai chat",
             "ai jev verify-decision",
         ];
-        let expected: [(&str, Vec<&str>); 4] = [
+        let expected: [(&str, Vec<&str>); 3] = [
             ("ai-backend", AI.to_vec()),
             ("models-yaml", [AI, &["config models show"]].concat()),
             (
@@ -352,14 +355,6 @@ mod tests {
                     "ai jev route",
                     "ai jev exists",
                     "ai jev verify-decision",
-                ],
-            ),
-            (
-                "instance",
-                vec![
-                    "atlassian jira",
-                    "atlassian confluence",
-                    "atlassian auth status",
                 ],
             ),
         ];
@@ -417,9 +412,6 @@ mod tests {
             "omni-dev ai jev route --repo",
             "omni-dev ai jev exists --repo",
             "omni-dev ai jev verify-decision --repo",
-            "omni-dev atlassian jira --instance",
-            "omni-dev atlassian confluence --instance",
-            "omni-dev atlassian auth status --instance",
         ]
         .into_iter()
         .map(str::to_string)
@@ -448,12 +440,11 @@ mod tests {
         use clap::CommandFactory;
         use std::collections::HashSet;
 
-        // A global arg isn't only declared at the root (`--profile`,
-        // `--instance`, …) — a subcommand can scope its own `global = true`
-        // arg to just its subtree (e.g. `atlassian jira`'s `--instance`, inherited by
-        // every `jira` subcommand but not by sibling top-level commands
-        // like `snowflake`). So globals accumulate as the walk descends,
-        // not just once at the root.
+        // A global arg isn't only declared at the root (`--profile`, …) —
+        // a subcommand can scope its own `global = true` arg to just its
+        // subtree (e.g. `git`'s `--repo`, inherited by every `git` subcommand
+        // but not by sibling top-level commands like `snowflake`). So globals
+        // accumulate as the walk descends, not just once at the root.
         //
         // Two distinct clap failure modes share this same root cause and
         // are both checked here:

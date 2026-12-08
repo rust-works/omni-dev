@@ -2,8 +2,7 @@
 //!
 //! Per STYLE-0001, we validate at the system boundary and reject obviously
 //! malformed input with a clear `invalid_params` MCP error rather than letting
-//! it propagate into libgit2 or the Atlassian API where the error message
-//! becomes less actionable.
+//! it propagate into libgit2 where the error message becomes less actionable.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -21,16 +20,6 @@ use rmcp::ErrorData as McpError;
 #[allow(clippy::unwrap_used)] // Compile-time constant regex pattern
 static RANGE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\w\-/.~^@]+(\.\.\.?[\w\-/.~^@]+)?$").unwrap());
-
-/// Matches a JIRA issue key — one or more uppercase letters (optionally with
-/// digits/underscores after the first) followed by a dash and digits.
-#[allow(clippy::unwrap_used)] // Compile-time constant regex pattern
-static JIRA_KEY_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9_]+-\d+$").unwrap());
-
-/// Matches a Confluence numeric id.
-#[allow(clippy::unwrap_used)] // Compile-time constant regex pattern
-static CONFLUENCE_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+$").unwrap());
 
 /// Validates that `range` looks like a git range specifier.
 pub fn validate_range(range: &str) -> Result<(), McpError> {
@@ -71,28 +60,6 @@ pub fn validate_repo_path(repo_path: &str) -> Result<(), McpError> {
     if !path.is_dir() {
         return Err(McpError::invalid_params(
             format!("repo_path {repo_path:?} is not a directory"),
-            None,
-        ));
-    }
-    Ok(())
-}
-
-/// Validates that `key` is a well-formed JIRA issue key.
-pub fn validate_jira_key(key: &str) -> Result<(), McpError> {
-    if !JIRA_KEY_PATTERN.is_match(key) {
-        return Err(McpError::invalid_params(
-            format!("jira key {key:?} is not a well-formed issue key (expected e.g. ABC-123)"),
-            None,
-        ));
-    }
-    Ok(())
-}
-
-/// Validates that `id` is a Confluence numeric id.
-pub fn validate_confluence_id(id: &str) -> Result<(), McpError> {
-    if !CONFLUENCE_ID_PATTERN.is_match(id) {
-        return Err(McpError::invalid_params(
-            format!("confluence id {id:?} must be numeric"),
             None,
         ));
     }
@@ -175,36 +142,5 @@ mod tests {
     fn repo_path_accepts_existing_directory() {
         let dir = tempfile::tempdir().unwrap();
         validate_repo_path(dir.path().to_str().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn jira_key_accepts_well_formed_keys() {
-        validate_jira_key("ABC-123").unwrap();
-        validate_jira_key("PROJ1-1").unwrap();
-        validate_jira_key("A_B-99").unwrap();
-    }
-
-    #[test]
-    fn jira_key_rejects_malformed_keys() {
-        assert!(validate_jira_key("abc-123").is_err());
-        assert!(validate_jira_key("A-123").is_err()); // single letter prefix
-        assert!(validate_jira_key("ABC123").is_err());
-        assert!(validate_jira_key("ABC-").is_err());
-        assert!(validate_jira_key("").is_err());
-        assert!(validate_jira_key("ABC-12a").is_err());
-    }
-
-    #[test]
-    fn confluence_id_accepts_digits() {
-        validate_confluence_id("123").unwrap();
-        validate_confluence_id("987654321").unwrap();
-    }
-
-    #[test]
-    fn confluence_id_rejects_non_numeric() {
-        assert!(validate_confluence_id("").is_err());
-        assert!(validate_confluence_id("abc").is_err());
-        assert!(validate_confluence_id("123abc").is_err());
-        assert!(validate_confluence_id("12 34").is_err());
     }
 }

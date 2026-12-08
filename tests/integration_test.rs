@@ -497,38 +497,27 @@ fn binary_lint_stdin_reads_message_and_exits_nonzero_on_error() {
 }
 
 #[test]
-fn binary_resources_show_jfm_succeeds() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
-        .args(["resources", "show", "specs/jfm"])
-        .output()
-        .expect("failed to run binary");
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // Byte-equality with the embedded const: catches any header drift or
-    // accidental trailing newline added by `println!` vs `print!`.
-    assert_eq!(stdout.as_ref(), omni_dev::resources::SPEC_JFM);
+fn binary_resources_show_jfm_is_removed() {
+    for arg in ["specs/jfm", "omni-dev://specs/jfm"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(["resources", "show", arg])
+            .output()
+            .expect("failed to run binary");
+        assert!(!output.status.success(), "{arg} should no longer exist");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("unknown resource"), "stderr: {stderr}");
+    }
 }
 
 #[test]
-fn binary_resources_show_accepts_omni_dev_uri_form() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
-        .args(["resources", "show", "omni-dev://specs/jfm"])
-        .output()
-        .expect("failed to run binary");
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout.as_ref(), omni_dev::resources::SPEC_JFM);
-}
-
-#[test]
-fn binary_resources_list_includes_specs_jfm() {
+fn binary_resources_list_does_not_include_specs_jfm() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
         .args(["resources", "list"])
         .output()
         .expect("failed to run binary");
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.lines().any(|l| l == "specs/jfm"));
+    assert!(!stdout.lines().any(|l| l == "specs/jfm"));
 }
 
 #[test]
@@ -540,7 +529,6 @@ fn binary_resources_show_unknown_id_fails() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("unknown resource"), "stderr: {stderr}");
-    assert!(stderr.contains("specs/jfm"), "stderr: {stderr}");
 }
 
 #[test]
@@ -2417,110 +2405,73 @@ fn binary_route_draft_errors_precede_external_work() {
 /// An unusable instance URL is refused, naming the fix, before any request is
 /// sent: no scheme, a browser address on a Cloud site, and `http://` (#2279).
 #[test]
-fn binary_refuses_an_invalid_instance_url_before_any_request() {
-    let dir = TempDir::new().unwrap();
-    let log = dir.path().join("log.jsonl");
-    for (args, opt_in, expected) in [
-        (
-            &[
-                "atlassian",
-                "jira",
-                "--instance",
-                "example.atlassian.net",
-                "read",
-                "PROJ-1",
-            ][..],
-            None,
-            "use `https://example.atlassian.net`",
-        ),
-        (
-            &[
-                "atlassian",
-                "jira",
-                "--instance",
-                "https://example.atlassian.net/jira/software/projects/PROJ",
-                "read",
-                "PROJ-1",
-            ][..],
-            None,
-            "has a path (`/jira/software/projects/PROJ`)",
-        ),
-        (
-            &[
-                "atlassian",
-                "jira",
-                "--instance",
-                "http://jira.invalid",
-                "read",
-                "PROJ-1",
-            ][..],
-            None,
-            "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1",
-        ),
-        (
-            &[
-                "atlassian",
-                "jira",
-                "--instance",
-                "http://example.atlassian.net",
-                "read",
-                "PROJ-1",
-            ][..],
-            Some("1"),
-            "unencrypted",
-        ),
-        (
-            &[
-                "atlassian",
-                "jira",
-                "--instance",
-                "http://example.jira.com",
-                "read",
-                "PROJ-1",
-            ][..],
-            Some("1"),
-            "unencrypted",
-        ),
-        (
-            &[
-                "atlassian",
-                "auth",
-                "status",
-                "--instance",
-                "http://jira.invalid",
-            ][..],
-            None,
-            "OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1",
-        ),
-    ] {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"));
-        command
-            .args(args)
-            .env("OMNI_DEV_LOG_FILE", &log)
-            .env("HOME", dir.path())
-            .env("ATLASSIAN_EMAIL", "user@test.com")
-            .env("ATLASSIAN_API_TOKEN", "token")
-            .env_remove("ATLASSIAN_INSTANCE_URL")
-            .env_remove("ATLASSIAN_API_TOKEN_FILE")
-            .env_remove("ATLASSIAN_API_TOKEN_COMMAND")
-            .env_remove("ATLASSIAN_PAT")
-            .env_remove("ATLASSIAN_PAT_FILE")
-            .env_remove("ATLASSIAN_PAT_COMMAND")
-            .env_remove("OMNI_DEV_ATLASSIAN_INSTANCE")
-            .env_remove("OMNI_DEV_PROFILE")
-            .env_remove("OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP");
-        if let Some(value) = opt_in {
-            command.env("OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP", value);
-        }
-        let output = command.output().expect("failed to run binary");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "{args:?}");
-        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+fn binary_atlassian_notice_and_removed_subcommands() {
+    // Bare `omni-dev atlassian` shows the moved notice with the jiraiya link.
+    let bare = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+        .arg("atlassian")
+        .output()
+        .expect("failed to run binary");
+    assert!(bare.status.success());
+    let bare_out = String::from_utf8_lossy(&bare.stdout);
+    assert!(
+        bare_out.contains("https://github.com/rust-works/jiraiya"),
+        "stdout: {bare_out}"
+    );
+    assert!(
+        bare_out.contains("omni-dev atlassian migrate secrets"),
+        "stdout: {bare_out}"
+    );
+
+    // `omni-dev atlassian --help` shows the notice and lists only `migrate`.
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+        .args(["atlassian", "--help"])
+        .output()
+        .expect("failed to run binary");
+    assert!(help.status.success());
+    let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_out.contains("https://github.com/rust-works/jiraiya"),
+        "stdout: {help_out}"
+    );
+    assert!(help_out.contains("migrate"), "stdout: {help_out}");
+    for removed in ["jira", "confluence", "convert", "auth"] {
+        assert!(
+            !help_out
+                .lines()
+                .any(|l| l.trim_start().starts_with(removed)),
+            "removed subcommand `{removed}` should not be listed in help:\n{help_out}"
+        );
     }
-    let http_records = fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .filter(|line| line.contains(r#""kind":"http""#))
-        .count();
-    assert_eq!(http_records, 0, "no request may be sent");
+
+    // Removed subcommands with any args/flags print the moved notice and exit non-zero.
+    for args in [
+        &["atlassian", "jira", "read", "PROJ-1"][..],
+        &[
+            "atlassian",
+            "jira",
+            "--instance",
+            "https://example.atlassian.net",
+            "search",
+        ][..],
+        &["atlassian", "jira", "--help"][..],
+        &["atlassian", "confluence", "read", "12345"][..],
+        &["atlassian", "convert", "to-adf", "file.md"][..],
+        &["atlassian", "auth", "status"][..],
+        &["atlassian", "auth", "--help"][..],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(args)
+            .output()
+            .expect("failed to run binary");
+        assert!(!output.status.success(), "{args:?} must exit non-zero");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("https://github.com/rust-works/jiraiya"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("omni-dev atlassian migrate secrets"),
+            "{args:?}: {stderr}"
+        );
+    }
 }
