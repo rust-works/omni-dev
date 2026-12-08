@@ -2,7 +2,7 @@ name: Anthropic API Drift Check
 
 on:
   schedule:
-    # Mondays at 12:30 UTC, half an hour after the ADF schema drift check.
+    # Mondays at 12:30 UTC.
     # The Anthropic API changes often (#2226); a week's lag keeps the gateway's
     # unknown-field rejection from surprising users for long.
     - cron: "30 12 * * 1"
