@@ -62,9 +62,8 @@ pub fn matches_url(input: &str) -> bool {
 /// Appends a best-effort `service = "transcript"` HTTP record for one YouTube
 /// request attempt. Recorded from the raw [`reqwest::Result`] *before*
 /// `error_for_status`, so a 4xx/5xx response is logged with its real status and
-/// a transport failure with its error message. Mirrors the datadog hook
-/// ([`crate::datadog`]); URL query/fragment secrets are redacted centrally by
-/// [`crate::request_log::record_http`].
+/// a transport failure with its error message. URL query/fragment secrets are
+/// redacted centrally by [`crate::request_log::record_http`].
 pub(crate) fn record_yt_http(
     method: &str,
     url: &str,

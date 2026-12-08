@@ -4,9 +4,8 @@
 //! judgments (pick-one, rate-on-a-scale, yes/no-probability) in a single
 //! request. It is deliberately **not** an [`crate::claude::backend::AiBackend`]
 //! — no chat messages, no streaming, no model-registry token limits, no
-//! structured-output negotiation — so it lives in its own module rather than
-//! under [`crate::claude`], mirroring the standalone [`crate::datadog`]
-//! client.
+//! structured-output negotiation — so it lives in its own standalone client
+//! module rather than under [`crate::claude`].
 //!
 //! - [`citations`] — shared citation-finding, used by `route` and `verify`.
 //! - [`client`] — the `reqwest` client and its single `POST /v1/systemone` call.
