@@ -137,72 +137,17 @@ carries the reverse reference (`mirrors the \`<tool>\` MCP tool`) in its
 | `git_amend_commits` | Apply commit-message amendments deterministically from inline YAML (the apply counterpart to `git_twiddle_commits`) | `omni-dev git commit message amend` |
 | `git_create_pr` | AI-drafted PR title + body, optionally pushed | `omni-dev git branch create pr` |
 
-### JIRA — core (12 tools)
+### Atlassian (moved to jiraiya)
 
-| Tool | Purpose |
-|------|---------|
-| `jira_read` | Fetch a single issue (JFM markdown or ADF JSON). Supports `output_file`, `--fields`, `--all-fields` |
-| `jira_search` | JQL search; returns matching issues as YAML. Pass a raw `jql`, or the convenience filters `project` / `assignee` / `status` (ANDed) |
-| `jira_create` | Create a new issue. Supports `custom_fields` (a `{name-or-id: value}` map resolved against the create screen, including labels and issue-link fields such as `Parent`) for fields a project requires at create time |
-| `jira_bulk_create` | Create many issues and (optionally) wire dependency links between them in one call — for epic decomposition. See [Bulk create + link](#bulk-create--link-jira_bulk_create) |
-| `jira_write` | Update an issue body, `assignee`, `reporter`, or arbitrary raw-id `fields`. At least one of `content` or another field is required. (Set the parent for hierarchy via the `jira_link_parent` tool; prefer `jira_edit` for name-resolved field updates.) |
-| `jira_edit` | Set arbitrary fields on an existing issue by display name or canonical id — labels, selects, story points, rich-text custom fields, parent. Values are coerced to the API shape; rich-text strings are JFM→ADF converted (or pass a raw ADF object). Mirrors `omni-dev atlassian jira write --set-field` |
-| `jira_transition` | Apply or list workflow transitions (call with `list = true` first to discover names). Supply `resolution`, `custom_fields`, and/or `comment` for transitions whose screen requires input; a comment rides in the transition when the screen accepts one, else it is posted separately |
-| `jira_comment` | List or add a comment on an issue (`action: list` / `add`); edit an existing one with `jira_comment_edit` |
-| `jira_comment_delete` | Permanently delete a comment (by `key` + `comment_id`). Requires `confirm: true` |
-| `jira_dev` | Fetch development info (commits, branches, PRs) attached to an issue |
-| `jira_user_search` | Resolve a display name or email substring to an Atlassian `accountId` (call before `jira_write` for assignee/reporter) |
-| `jira_delete` | Permanently delete an issue. Requires `confirm: true` |
-
-### JIRA — extensions (44 tools)
-
-Sprints, boards, watchers, worklogs, links, field metadata, attachments,
-project listing and create-screen introspection, and changelog history.
-
-| Family | Tools |
-|--------|-------|
-| Sprints | `jira_sprint_list`, `jira_sprint_issues`, `jira_sprint_add`, `jira_sprint_create`, `jira_sprint_update`, `jira_sprint_delete` (requires `confirm: true`) |
-| Boards | `jira_board_list`, `jira_board_issues` |
-| Watchers | `jira_watcher_list`, `jira_watcher_add`, `jira_watcher_remove` (requires `confirm: true`) |
-| Worklogs | `jira_worklog_list`, `jira_worklog_add`, `jira_worklog_update`, `jira_worklog_delete` (requires `confirm: true`) |
-| Versions | `jira_version_list`, `jira_version_create`, `jira_version_release`, `jira_version_archive`, `jira_version_rename`, `jira_version_delete` (requires `confirm: true`) |
-| Components | `jira_component_list`, `jira_component_create`, `jira_component_update`, `jira_component_delete` (requires `confirm: true`) |
-| Links | `jira_link_list`, `jira_link_types`, `jira_link_create`, `jira_link_parent`, `jira_link_remove` (requires `confirm: true`), `jira_link_remote_list`, `jira_link_remote_create`, `jira_link_remote_delete` (requires `confirm: true`) — one tool per `omni-dev atlassian jira link` subcommand |
-| Labels | `jira_label_add`, `jira_label_remove` (incremental — leave other labels untouched, unlike a full `labels` array via `jira_edit`) |
-| Fields | `jira_field_list`, `jira_field_options` (custom-field discovery — see [user guide](user-guide.md#jira-fields)) |
-| Attachments | `jira_attachment_upload`, `jira_attachment_download`, `jira_attachment_images`, `jira_attachment_delete` (requires `confirm: true`) |
-| Projects | `jira_project_list`, `jira_project_create_meta` (pre-flight required/allowed fields — see [user guide](user-guide.md#jira-fields)) |
-| History | `jira_changelog` |
-
-### Confluence (17 tools)
-
-| Tool | Purpose |
-|------|---------|
-| `confluence_read` | Fetch a page (JFM or ADF). Supports `output_file` |
-| `confluence_search` | CQL search |
-| `confluence_create` | Create a new page |
-| `confluence_write` | Replace a page's content |
-| `confluence_delete` | Delete a page. Requires `confirm: true` |
-| `confluence_download` | Recursive download of a page tree to disk |
-| `confluence_children` | List direct children of a page |
-| `confluence_comment_list` | List comments on a page |
-| `confluence_comment_add` | Add a comment to a page (inline variant: `confluence_comment_add_inline`) |
-| `confluence_comment_edit` | Edit a comment's body (by `comment_id` + `kind`) |
-| `confluence_comment_delete` | Delete a comment (by `comment_id` + `kind`). Requires `confirm: true` |
-| `confluence_comment_resolve` / `confluence_comment_reopen` | Resolve or reopen an inline comment |
-| `confluence_label_list` | List labels on a page |
-| `confluence_label_add` | Add one or more labels to a page |
-| `confluence_label_remove` | Remove a label from a page. Requires `confirm: true` |
-| `confluence_user_search` | Resolve a display name or email to an Atlassian `accountId` |
-| `confluence_compare` | Structural diff between two versions of a page. `detail`: `summary`, `outline` (default), or `full`. Returns drill-in cursors. See [user guide](user-guide.md#confluence-comparing-pages) |
-| `confluence_compare_section` | Drill into a single section delta via a cursor returned from `confluence_compare`. `format`: `unified`, `side_by_side`, `markdown_inline` |
-
-### Atlassian — shared (2 tools)
-
-| Tool | Purpose |
-|------|---------|
-| `atlassian_auth_status` | Credential presence, auth mode, configuration state, effective `instance_url`, and any `instance_url_error`; never resolves or emits secrets |
-| `atlassian_convert` | Bidirectional JFM ↔ ADF conversion (offline, no network) |
+All Jira, Confluence, and Atlassian MCP tools (`jira_*`, `confluence_*`,
+`atlassian_*`) and resources (`jira://`, `confluence://`, `omni-dev://specs/jfm`)
+are no longer served by `omni-dev-mcp`. They moved to `jiraiya-mcp`, the MCP
+server of [rust-works/jiraiya](https://github.com/rust-works/jiraiya). Install
+jiraiya (`cargo install jiraiya --features mcp`), run
+`omni-dev atlassian migrate secrets` to copy your connection settings from
+`~/.omni-dev/settings.json` to `~/.jiraiya/settings.json`, and add
+`jiraiya-mcp` to your MCP client as its own server. See jiraiya's
+[migrating from omni-dev guide](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md).
 
 ### Datadog (14 tools)
 
@@ -288,147 +233,37 @@ bridge](browser-bridge.md).
 
 ## Resources
 
-The server exposes URI-addressable content alongside tools.
-
-| URI template | Returns |
-|--------------|---------|
-| `jira://issue/{key}` | JIRA issue body as JFM markdown |
-| `jira://issue/{key}.adf` | JIRA issue body as ADF JSON |
-| `confluence://page/{id}` | Confluence page as JFM markdown |
-| `confluence://page/{id}.adf` | Confluence page body as ADF JSON |
-| `omni-dev://specs/{name}` | Reference specifications embedded in the binary |
-
-The currently shipped spec resource is `omni-dev://specs/jfm`, the
-JIRA-Flavoured Markdown reference. AI clients should fetch this before
-writing content for `jira_write`, `jira_edit`, `jira_create`, `jira_comment`,
-`confluence_write`, or `confluence_create`.
+The `jira://`, `confluence://`, and `omni-dev://specs/jfm` resources moved to
+`jiraiya-mcp` ([rust-works/jiraiya](https://github.com/rust-works/jiraiya)).
+`omni-dev-mcp` currently advertises no resources; `list_resources` and
+`list_resource_templates` return empty lists.
 
 ## Cross-cutting parameters
 
-### `output_file` on read tools
-
-`confluence_read` and `jira_read` accept an optional `output_file` path. When
-set, the rendered content is written to that path and the tool returns a
-short YAML summary (`path`, `bytes`, `format`) instead of the inline body.
-This prevents large pages from blowing past the assistant's context window —
-the assistant can then page through the file with offset/limit using its
-filesystem read tool. The same pattern is built into `confluence_download`
-and `jira_attachment_download` by default.
-
 ### `content_path` on write tools
 
-The write-side mirror of `output_file`. Every text body a write tool takes
-inline can instead be read from a filesystem path, so the assistant doesn't
-have to emit a large body byte-for-byte through its output stream (an O(size)
-generation cost — a 70 KB page can take minutes to emit inline versus seconds
-from disk). Each body parameter `X` has an optional sibling `X_path`; the two
-are **mutually exclusive** (supplying both is an error), and where the body is
-required exactly one must be given:
+Where a text body can be supplied inline or via a filesystem path, the path
+sibling (`X_path`) lets the assistant avoid emitting a large body byte-for-byte
+through its output stream. The inline and path forms are **mutually exclusive**
+(supplying both is an error):
 
 | Tool | Inline | Path alternative |
 | --- | --- | --- |
-| `confluence_write` | `content` | `content_path` |
-| `confluence_create` | `content` / `document` | `content_path` / `document_path` |
-| `confluence_comment_add` | `content` | `content_path` |
-| `confluence_comment_add_inline` | `content` | `content_path` |
-| `jira_write` | `content` | `content_path` |
-| `jira_create` | `description` / `document` | `description_path` / `document_path` |
-| `jira_comment` (add) | `body` | `body_path` |
-| `jira_comment_edit` | `body` | `body_path` |
 | `ai_chat` | `message` | `message_path` |
-
-Prefer the path form when the body is already on disk (e.g. edited in place
-after a `confluence_read`/`jira_read` wrote it there via `output_file`); the
-inline form stays fine for short bodies. Binary attachment uploads
-(`confluence_attachment_upload`) already read from disk via `file_path` — there
-is no inline-bytes path to fall back from.
-
-### Bulk create + link (`jira_bulk_create`)
-
-`jira_bulk_create` collapses an epic-decomposition workflow — create N child
-issues, then wire N dependency links between them — into a single tool call,
-saving the per-call model round-trips an N-step loop would cost.
-
-- **`issues`**: an array of specs (`project`, `summary`, optional `description`
-  in JFM, `issue_type` defaulting to `Task`, and an optional local `alias`).
-  Created in order. May be empty to only link existing issues.
-- **`links`**: an optional array of `{ link_type, inward, outward }`. Each
-  endpoint is resolved **alias-first, then as a literal key**: a string
-  matching an `alias` minted in this batch uses that issue's new key; otherwise
-  it is treated as an existing issue key. (So don't reuse a real key as an
-  alias.) Links are created after all issues.
-- **`fail_fast`** (default `false`): when `false`, every record is attempted
-  (continue-on-error); when `true`, the first failed create or link stops all
-  further calls.
-
-The tool returns a YAML report — `issues[]` (`alias`, `ok`, `key`, `self_url`
-or `error`), `links[]` (`ok` or `error`, including
-`skipped: alias "…" was not created` when an endpoint's create failed), and a
-`summary` (`issues_created`, `issues_failed`, `links_created`, `links_failed`,
-`stopped_early`).
-
-**No rollback.** JIRA has no cross-call transaction, so nothing is undone on
-failure — `fail_fast` only stops issuing *further* calls. The report always
-lists exactly which issues/links succeeded, so a retry can re-send only the
-remainder (referencing already-created issues by their returned keys) without
-creating duplicates.
-
-### `dry_run: true` on mutating tools
-
-The mutating Atlassian tools accept an optional `dry_run` flag, mirroring the
-CLI's `--dry-run`:
-
-- `jira_create`
-- `jira_write`
-- `jira_edit`
-- `jira_link_create`
-- `jira_link_parent`
-- `jira_link_remove`
-- `confluence_create`
-- `confluence_write`
-
-When `dry_run: true`, the tool performs all local resolution and ADF
-validation (so malformed JFM/ADF still errors) but stops short of the network
-call, returning the would-be HTTP request as YAML — `dry_run: true`, the
-`method` and `path`, and the request `body` (for JIRA, the exact
-`{"fields": {…}}` payload; for Confluence, the caller-supplied fields plus the
-resolved ADF, with server-resolved values like the numeric space id and the
-next version number filled in at send time). Use it to validate required fields
-and formatting before committing an irreversible mutation. For `jira_link_remove`,
-a dry-run previews the `DELETE` without requiring the destructive `confirm`
-guard. See [issue #1048](https://github.com/rust-works/omni-dev/issues/1048).
-
-### `confirm: true` on destructive tools
-
-Five destructive Atlassian tools refuse to run unless the caller explicitly
-passes `confirm: true`:
-
-- `jira_delete`
-- `jira_link_remove`
-- `jira_watcher_remove`
-- `confluence_delete`
-- `confluence_label_remove`
-
-Each returns an error message of the form `Refusing to <verb> <target>: pass
-`confirm: true` to authorise this destructive operation.` when called without
-the parameter. This guards against accidental destruction during exploratory
-tool calls. See the [Destructive Commands callout](user-guide.md#destructive-commands)
-in the user guide and [ADR-0027](adrs/adr-0027.md) for the design rationale.
 
 ### Per-call client construction
 
-JIRA, Confluence, and Datadog tools build a fresh client per invocation, so
-credential changes (e.g. `omni-dev datadog auth login`) take effect without
-restarting the MCP server.
+Datadog tools build a fresh client per invocation, so credential changes (e.g.
+`omni-dev datadog auth login`) take effect without restarting the MCP server.
 
 ### Response size cap
 
-Tools that can emit large output (git analyses, log searches, JIRA
-bodies, …) cap their response so a multi-megabyte payload cannot blow out the
-assistant's context window. When a response exceeds the cap it is truncated on
-a UTF-8 boundary, a `\n\n[output truncated]` marker is appended, and a second
-JSON payload — `{"truncated": true, "original_bytes": N, "limit_bytes": L}` —
-is returned so the caller can react (narrow the range, page via `output_file`).
+Tools that can emit large output (git analyses, log searches, Datadog queries, …)
+cap their response so a multi-megabyte payload cannot blow out the assistant's
+context window. When a response exceeds the cap it is truncated on a UTF-8
+boundary, a `\n\n[output truncated]` marker is appended, and a second JSON
+payload — `{"truncated": true, "original_bytes": N, "limit_bytes": L}` — is
+returned so the caller can react (narrow the range or filter).
 
 The cap defaults to 100 KB and is configurable via
 `settings.mcp.max_response_bytes` (see [Configuration](#configuration-settingsjson));
@@ -450,15 +285,13 @@ a value of `0` disables truncation entirely.
   assistant launched the server from inside the repo you expected.
 - **Tool not found:** confirm the binary was built with `--features mcp`.
   `omni-dev-mcp --help` should print without error if the build succeeded.
-- **Atlassian / Datadog tools return auth errors:** run the matching
-  `*_auth_status` tool first to confirm credentials are visible to the
-  process. Environment variables exported in your shell are not inherited
-  unless the MCP client launched the server from that shell.
+- **Datadog tools return auth errors:** run `datadog_auth_status` first to
+  confirm credentials are visible to the process. Environment variables exported
+  in your shell are not inherited unless the MCP client launched the server from
+  that shell.
 
 ## See also
 
 - [ADR-0021](adrs/adr-0021.md) — MCP server via second binary
-- [JIRA-Flavoured Markdown spec](specs/jfm.md) — also served as
-  `omni-dev://specs/jfm`
-- [User Guide — Atlassian Integration](user-guide.md#atlassian---jira-and-confluence-integration)
+- [User Guide — Atlassian (moved to jiraiya)](user-guide.md#atlassian-moved-to-jiraiya)
 - [User Guide — Datadog Integration](user-guide.md#datadog-integration)

@@ -18,10 +18,9 @@ Complete documentation for omni-dev - the intelligent Git commit message toolkit
 - **[Jev (TypeSafe System One)](jev.md)** - `omni-dev ai jev choice/score/noul/ask`: typed probabilistic judgments (pick-one, rate-on-a-scale, yes/no probability) instead of generated text; credentials, `--jev-model`, ordering caveats
 - **[Examples](examples.md)** - Real-world usage examples across different project types
 
-### Atlassian Integration
+### Atlassian Integration (moved to jiraiya)
 
-- **[User Guide - Atlassian](user-guide.md#atlassian---jira-and-confluence-integration)** - JIRA and Confluence commands
-- **[JFM Specification](specs/jfm.md)** - JIRA-Flavored Markdown format and ADF conversion
+- **[User Guide - Atlassian (moved to jiraiya)](user-guide.md#atlassian-moved-to-jiraiya)** - Jira, Confluence, JFM, and ADF functionality moved to [rust-works/jiraiya](https://github.com/rust-works/jiraiya); `omni-dev atlassian migrate secrets` copies your connection settings across
 
 ### Datadog Integration
 
@@ -149,7 +148,7 @@ Each file in [`plan/`](plan/) carries a `**Status:**` header (`Built`, `In Progr
 | **Automatic Batching** | [User Guide - Batching](user-guide.md#automatic-batching) | [Troubleshooting - Performance](troubleshooting.md#performance-issues) |
 | **Workflow Integration** | [User Guide - Workflows](user-guide.md#workflows) | [Examples - Enterprise](examples.md#enterprise-monorepo) |
 | **Configuration Quality** | [Best Practices](configuration-best-practices.md) | [Config Internals](plan/config-internals.md) |
-| **Atlassian Integration** | [User Guide - Atlassian](user-guide.md#atlassian---jira-and-confluence-integration) | [JFM Spec](specs/jfm.md) |
+| **Atlassian (jiraiya)** | [User Guide - Atlassian (moved to jiraiya)](user-guide.md#atlassian-moved-to-jiraiya) | [rust-works/jiraiya](https://github.com/rust-works/jiraiya) · [Migrating from omni-dev](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md) |
 | **Datadog Integration** | [Datadog Guide](datadog.md) | [User Guide - Datadog](user-guide.md#datadog-integration) · [README - Datadog](../README.md#-datadog-integration-read-only) |
 | **Gmail and Drive (gwi)** | [ADR-0095](adrs/adr-0095.md) | [gwi extraction plan](plan/gwi-extraction.md) · [User Guide - Gmail and Drive](user-guide.md#gmail-and-drive-moved-to-gwi) · [README - Gmail and Drive](../README.md#-gmail-and--drive-moved-to-gwi) |
 | **MCP Server** | [MCP Reference](mcp.md) | [README - MCP Server](../README.md#-mcp-server) |

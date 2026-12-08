@@ -18,8 +18,8 @@ omni-dev is a powerful Git commit message analysis and amendment toolkit written
 - `src/main.rs` - CLI entry point
 - `src/lib.rs` - Library exports
 - `src/cli/` - Command-line interface implementation
-- `src/cli/atlassian/` - Atlassian JIRA/Confluence CLI commands
-- `src/atlassian/` - Atlassian API client, ADF/JFM conversion, document format
+- `src/cli/atlassian/` - Atlassian `migrate secrets` CLI (Jira/Confluence moved to [jiraiya](https://github.com/rust-works/jiraiya))
+- `src/atlassian/` - Atlassian credential key constants, instance URL validation, and migration engine for jiraiya
 - `src/data/` - Data structures and YAML output formatting
 - `src/core/` - Core application logic
 - `src/utils/` - Utility functions
@@ -247,7 +247,7 @@ A local, append-only NDJSON log (`log.jsonl`) of every invocation **and** the HT
 
 - `src/request_log.rs` — the schema (one forward-compatible `LogRecord` for both write and read, same `#[serde(default)]` + `skip_serializing_if` contract the daemon wire types use), the `record`/`record_http`/`record_invocation` writers, path resolution (`OMNI_DEV_LOG_FILE` → `state_dir`→`data_dir`/`omni-dev/log.jsonl`, dir `0700`/file `0600`), the per-invocation `RequestLogContext` (process-global `OnceLock` + a `tokio` task-local override) that lets HTTP records inherit their parent `invocation_id`/`source`/`mcp_tool` without threading state through call sites, and the two opt-in growth bounds (#1121): env-gated unix-only rotation-on-write (`OMNI_DEV_LOG_MAX_SIZE`/`OMNI_DEV_LOG_KEEP_FILES`, serialized on a stable `log.jsonl.lock`) and the `prune` engine (age/size filter → atomic same-dir temp-file rewrite).
 - `src/cli/log.rs` + `src/cli/log/{format,query,stream,prune}.rs` — the `omni-dev log` command: with no subcommand, the read-only search (the filter matrix, the `--query` mini-language — AND/OR/NOT, `field:value`, fuzzy tokens; `oneline`/`json`/`full` renderers where `json` is byte-identical to the on-disk lines; the streaming reader with a `--limit` ring buffer and `-f/--follow`); the `prune` subcommand (`--older-than`/`--max-size`/`--dry-run`) bounds on-disk growth via `request_log::prune`.
-- The invocation record is emitted by the [`main.rs`](src/main.rs) shell around `cli.execute()`; HTTP records are emitted from one hook per transport method (Atlassian, Datadog, Snowflake `send_once`, the Claude/AI backends + `claude-cli`, and the browser bridge `dispatch`/`start_stream`). The MCP server's hand-written `call_tool` scopes the task-local context to `source=mcp` per tool call.
+- The invocation record is emitted by the [`main.rs`](src/main.rs) shell around `cli.execute()`; HTTP records are emitted from one hook per transport method (Datadog, Snowflake `send_once`, the Claude/AI backends + `claude-cli`, and the browser bridge `dispatch`/`start_stream`). The MCP server's hand-written `call_tool` scopes the task-local context to `source=mcp` per tool call.
 
 **No secret is ever written:** auth headers are redacted centrally and request/response bodies are opt-in via `OMNI_DEV_LOG_BODIES` (headers via `OMNI_DEV_LOG_HEADERS`); `OMNI_DEV_LOG_DISABLE` is an absolute opt-out for `log.jsonl` only — the fail-closed audit sink (`audit.jsonl`, `record_audit`) is a separate, forensic log deliberately exempt from it and from rotation/pruning; see [docs/log.md](docs/log.md#audit-log). **No new trust boundary** — the log is local-machine state with the same `0700`/`0600` posture as other runtime state. Keep the operator guide [docs/log.md](docs/log.md) in sync, and run the [`update-snapshots`](.claude/skills/update-snapshots/SKILL.md) skill on any CLI-surface change (see Code Changes §5).
 

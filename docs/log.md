@@ -104,8 +104,8 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
 | `--until <DUR_OR_TS>` | Upper time bound: same forms as `--since` (a relative value means that long ago). Pair with `--since` for a bounded window. |
 | `--method <METHOD>` | HTTP method (case-insensitive). |
 | `--status <STATUS>` | Exact (`200`), class (`5xx`), comma list (`4xx,5xx`), comparison (`>=400`), or a legacy Drive-mutation status such as `blocked` (exact, case-insensitive; comma list accepted). Same values as `status:` in `--query`. |
-| `--service <NAME>` | `jira`, `confluence`, `datadog`, `browser-bridge`, `snowflake`, `transcript`, `anthropic`, `bedrock`, `openai`, `ollama`, `claude-cli`. |
-| `--command <PATH>` | Resolved command-path prefix on whole segments, e.g. `"jira read"`. |
+| `--service <NAME>` | `datadog`, `browser-bridge`, `snowflake`, `transcript`, `anthropic`, `bedrock`, `openai`, `ollama`, `claude-cli` (and legacy `jira`/`confluence` records from older runs). |
+| `--command <PATH>` | Resolved command-path prefix on whole segments, e.g. `"datadog monitor list"`. |
 | `--url <SUBSTR>` | Substring of the request URL. |
 | `--grep <REGEX>` | Regular expression against the raw JSON line. |
 | `--fuzzy <TOKEN>` | Substring of the raw line; repeatable, AND-ed. |
@@ -168,7 +168,7 @@ below. The `prune` subcommand trims it; see [Bounding growth](#bounding-growth).
 
 ```bash
 omni-dev log --query 'kind:http AND (status:5xx OR method:POST)'
-omni-dev log --query 'service:jira -status:2xx'        # jira requests that did not 2xx
+omni-dev log --query 'service:datadog -status:2xx'     # datadog requests that did not 2xx
 omni-dev log --query 'elapsed:>1000'                   # requests slower than 1s
 omni-dev log --query 'kind:invocation exit_code:>0'    # failed runs
 ```

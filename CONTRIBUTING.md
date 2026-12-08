@@ -152,9 +152,9 @@ Documentation improvements are always welcome:
 
 ## Extension recipes
 
-For the three extension points most likely to come up — adding an MCP tool,
-adding an AI backend, or extending the ADF schema with a new node type —
-see [docs/contributing/](docs/contributing/) for short, worked recipes.
+For the extension points most likely to come up — adding an MCP tool or
+adding an AI backend — see [docs/contributing/](docs/contributing/) for short,
+worked recipes.
 
 ## Code of Conduct
 

@@ -11,7 +11,7 @@ Common issues and solutions when using omni-dev.
 5. [Performance Issues](#performance-issues)
 6. [Git Repository Issues](#git-repository-issues)
 7. [Command Line Issues](#command-line-issues)
-8. [Atlassian Integration Issues](#atlassian-integration-issues)
+8. [Atlassian Integration (moved to jiraiya)](#atlassian-integration-moved-to-jiraiya)
 9. [Datadog Integration Issues](#datadog-integration-issues)
 10. [MCP Server Issues](#mcp-server-issues)
 11. [`claude-cli` Backend Issues](#claude-cli-backend-issues)
@@ -642,68 +642,14 @@ omni-dev git commit message twiddle HEAD~5..HEAD
 omni-dev git commit message twiddle "HEAD~5..HEAD"
 ```
 
-## Atlassian Integration Issues
+## Atlassian Integration (moved to jiraiya)
 
-### Error: `Atlassian: missing instance URL / email / API token`
-
-**Cause**: omni-dev cannot find Atlassian credentials in the environment or
-in `~/.omni-dev/settings.json`.
-
-**Solution**:
-
-```bash
-# Run interactive setup
-omni-dev atlassian auth login
-
-# Or export environment variables (override the settings file)
-export ATLASSIAN_INSTANCE_URL=https://myorg.atlassian.net
-export ATLASSIAN_EMAIL=you@example.com
-export ATLASSIAN_API_TOKEN=...
-
-# Verify
-omni-dev atlassian auth status
-```
-
-API tokens are issued at <https://id.atlassian.com/manage-profile/security/api-tokens>.
-Note: Atlassian API tokens are scoped to the email account and the instance
-URL — copy them carefully and avoid trailing whitespace.
-
-### Error: Instance URL refused
-
-```text
-Error: Instance URL `example.atlassian.net` does not start with https://; use `https://example.atlassian.net`
-Error: Instance URL `https://example.atlassian.net/jira/software/projects/PROJ` has a path (`/jira/software/projects/PROJ`), but Atlassian Cloud sites have none; use `https://example.atlassian.net`
-Error: Instance URL `http://jira.example.com` uses http://, which would send your credentials unencrypted; use https://, or set OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1 for a site on a trusted private network
-```
-
-**Cause**: The URL from `atlassian auth login`, `ATLASSIAN_INSTANCE_URL`,
-`--instance`, or `OMNI_DEV_ATLASSIAN_INSTANCE` is missing a scheme, includes a
-path on an Atlassian Cloud site, has a query string / fragment / userinfo, or
-uses plain `http://`.
-
-**Solution**: Write the URL the message suggests by running
-`omni-dev atlassian auth login` again or updating the variable. A plain-HTTP
-Server or Data Center site on a trusted private network requires
-`OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1`; Atlassian Cloud is never used over
-`http://`. See [Instance URL validation](user-guide.md#instance-url-validation).
-
-### Error: `404 Not Found` on a known JIRA key or Confluence page
-
-Almost always one of:
-
-1. **Wrong instance URL.** Check `ATLASSIAN_INSTANCE_URL` matches the
-   Atlassian Cloud site that contains the resource.
-2. **Permission.** Your account does not have read access to the project /
-   space.
-3. **Trailing slash.** `omni-dev atlassian auth login` strips them, but if
-   you set `ATLASSIAN_INSTANCE_URL` manually, ensure no trailing slash.
-
-### MCP `jira_*` / `confluence_*` tools fail with auth errors
-
-The MCP server inherits the environment of whatever launched it (Claude
-Desktop, Claude Code, the Inspector). If you exported credentials in your
-shell after launching the client, restart the client. Run the
-`atlassian_auth_status` MCP tool to confirm what the server sees.
+All Jira, Confluence, JFM, and Atlassian authentication functionality moved to
+[rust-works/jiraiya](https://github.com/rust-works/jiraiya). Run
+`omni-dev atlassian migrate secrets` to copy your connection settings from
+`~/.omni-dev/settings.json` into `~/.jiraiya/settings.json`, and see jiraiya's
+[migrating from omni-dev guide](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md)
+for renamed commands, flags, environment variables, and troubleshooting.
 
 ## Datadog Integration Issues
 
@@ -1051,13 +997,3 @@ message improvement is very low cost.
 - Use `--auto-apply` for automated workflows
 - Test thoroughly in development first
 - Be mindful of API rate limits
-
-### Atlassian PAT configuration conflicts
-
-`ATLASSIAN_PAT` and `ATLASSIAN_API_TOKEN` select different authentication modes.
-If both token sources resolve from the environment/settings, unset the obsolete
-source (including `_FILE`/`_COMMAND` companions). An API token without email does
-not become a Bearer PAT. Use `atlassian auth login --auth-mode bearer` for a
-self-hosted PAT and `auth status --service confluence` for a Confluence-only
-instance. Existing Cloud API routes may still be incompatible with self-hosted
-instances; see [PAT scope and setup](user-guide.md#serverdata-center-personal-access-tokens).

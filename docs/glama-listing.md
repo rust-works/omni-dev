@@ -54,7 +54,7 @@ The `--` separator is mandatory: mcp-proxy treats everything after `--` as the w
 
 ### Environment variables JSON schema
 
-Declares the env vars the server understands. `required: []` is intentional — Glama's check only exercises `initialize` / `list_tools`, which the server answers without credentials. Tool calls that need credentials (Anthropic, OpenAI, Bedrock, Ollama, Atlassian, Datadog) fail at invocation time, not at startup.
+Declares the env vars the server understands. `required: []` is intentional — Glama's check only exercises `initialize` / `list_tools`, which the server answers without credentials. Tool calls that need credentials (Anthropic, OpenAI, Bedrock, Ollama, Datadog) fail at invocation time, not at startup.
 
 ```json
 {
@@ -77,18 +77,6 @@ Declares the env vars the server understands. `required: []` is intentional — 
     },
     "ANTHROPIC_MODEL": {
       "description": "Override the default Anthropic model identifier (e.g. claude-opus-4-7)",
-      "type": "string"
-    },
-    "ATLASSIAN_API_TOKEN": {
-      "description": "Atlassian API token for Jira and Confluence tools",
-      "type": "string"
-    },
-    "ATLASSIAN_EMAIL": {
-      "description": "Atlassian account email associated with the API token",
-      "type": "string"
-    },
-    "ATLASSIAN_INSTANCE_URL": {
-      "description": "Atlassian instance base URL (e.g. https://your-org.atlassian.net)",
       "type": "string"
     },
     "AWS_ACCESS_KEY_ID": {
