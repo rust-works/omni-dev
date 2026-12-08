@@ -4,10 +4,8 @@
 //! AI callers pay an O(size) generation cost to emit a large body inline
 //! through a tool call — the model has to write every byte through its output
 //! stream. When the body is already on disk, a `*_path` parameter lets the
-//! server read it directly, sidestepping that cost. This is the write-side
-//! mirror of the read-side `output_file` parameter (see [`super::output_file`]).
-//! See issue #1093 for the motivating case (a 70 KB Confluence page write that
-//! took minutes to emit inline versus seconds from disk).
+//! server read it directly, sidestepping that cost. See issue #1093 for the
+//! motivating case.
 
 use anyhow::{Context, Result};
 
@@ -17,8 +15,7 @@ use anyhow::{Context, Result};
 /// - `Ok(Some(body))` — one source was provided (a `path` is read from disk as
 ///   UTF-8),
 /// - `Ok(None)` — neither was provided; the caller decides whether that is an
-///   error, since some bodies are optional (e.g. `jira_write` may update only
-///   the assignee),
+///   error, since some bodies are optional,
 /// - `Err` — both were provided (they are mutually exclusive), or the file
 ///   could not be read.
 ///
@@ -45,9 +42,6 @@ pub fn resolve_content_input(
 
 /// Like [`resolve_content_input`] but for a body that must be present: returns
 /// an error when neither `inline` nor `path` is supplied.
-///
-/// Used by tools whose body is mandatory (e.g. `confluence_write`,
-/// `confluence_comment_add`).
 pub fn require_content_input(
     inline: Option<&str>,
     path: Option<&str>,
