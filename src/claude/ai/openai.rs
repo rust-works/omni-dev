@@ -55,7 +55,7 @@ struct Message {
 /// [`Option`] wrapper on the parent ([`OpenAiRequest::response_format`])
 /// keeps the wire body byte-identical to today's when no schema is set.
 #[derive(Serialize, Debug)]
-pub(crate) struct ResponseFormatField {
+struct ResponseFormatField {
     #[serde(rename = "type")]
     kind: &'static str,
     json_schema: JsonSchemaSpec,
@@ -64,7 +64,7 @@ pub(crate) struct ResponseFormatField {
 impl ResponseFormatField {
     /// The `json_schema` envelope for `schema`, with the request-ignored
     /// `name` label OpenAI requires.
-    pub(crate) fn json_schema(schema: serde_json::Value, strict: bool) -> Self {
+    fn json_schema(schema: serde_json::Value, strict: bool) -> Self {
         Self {
             kind: "json_schema",
             json_schema: JsonSchemaSpec {
@@ -78,7 +78,7 @@ impl ResponseFormatField {
 
 /// The chat-completions endpoint for an OpenAI-protocol `base_url` (one
 /// without the `/v1` suffix); a trailing slash is tolerated.
-pub(crate) fn chat_completions_url(base_url: &str) -> String {
+fn chat_completions_url(base_url: &str) -> String {
     format!("{}/v1/chat/completions", base_url.trim_end_matches('/'))
 }
 
@@ -86,7 +86,7 @@ pub(crate) fn chat_completions_url(base_url: &str) -> String {
 /// which takes `max_completion_tokens` instead of `max_tokens` and accepts only
 /// the default temperature. A provider prefix (`openai/gpt-5`, as routers such
 /// as OpenRouter spell it) is ignored.
-pub(crate) fn uses_max_completion_tokens(model: &str) -> bool {
+fn uses_max_completion_tokens(model: &str) -> bool {
     let name = model.rsplit('/').next().unwrap_or(model);
     let mut chars = name.chars();
     name.starts_with("gpt-5")
