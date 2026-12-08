@@ -12,7 +12,7 @@ use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 
 /// Short one-line summary for `omni-dev --help` and `-h`.
-const MOVED_ABOUT: &str =
+pub const MOVED_ABOUT: &str =
     "All Atlassian (Jira and Confluence) functionality has moved to jiraiya: \
      https://github.com/rust-works/jiraiya";
 
@@ -40,7 +40,11 @@ pub struct AtlassianCommand {
 /// historical invocation prints [`MOVED_NOTICE`] and exits non-zero instead of
 /// clap's "unrecognized subcommand".
 #[derive(Parser)]
-#[command(disable_help_flag = true, disable_help_subcommand = true)]
+#[command(
+    disable_help_flag = true,
+    disable_help_subcommand = true,
+    ignore_errors = true
+)]
 pub struct MovedSubcommand {
     /// Ignored; the subcommand has moved to jiraiya.
     #[arg(
@@ -65,20 +69,26 @@ pub enum AtlassianSubcommands {
     /// Copies Atlassian configuration to jiraiya, which was extracted from omni-dev.
     Migrate(migrate::MigrateCommand),
     /// Moved to jiraiya.
-    #[command(hide = true)]
+    #[command(hide = true, about = MOVED_ABOUT, long_about = MOVED_NOTICE)]
     Jira(MovedSubcommand),
     /// Moved to jiraiya.
-    #[command(hide = true)]
+    #[command(hide = true, about = MOVED_ABOUT, long_about = MOVED_NOTICE)]
     Confluence(MovedSubcommand),
     /// Moved to jiraiya.
-    #[command(hide = true)]
+    #[command(hide = true, about = MOVED_ABOUT, long_about = MOVED_NOTICE)]
     Convert(MovedSubcommand),
     /// Moved to jiraiya.
-    #[command(hide = true)]
+    #[command(hide = true, about = MOVED_ABOUT, long_about = MOVED_NOTICE)]
     Auth(MovedSubcommand),
 }
 
 impl AtlassianCommand {
+    /// Whether this invocation prints the moved notice rather than running
+    /// `migrate`, so profile validation does not shadow the notice.
+    pub fn is_moved_notice(&self) -> bool {
+        !matches!(self.command, Some(AtlassianSubcommands::Migrate(_)))
+    }
+
     /// Executes the Atlassian command.
     pub fn execute(self) -> Result<()> {
         match self.command {
@@ -116,8 +126,18 @@ mod tests {
         match cli.command {
             Commands::Atlassian(cmd) => {
                 assert!(cmd.command.is_none());
+                assert!(cmd.is_moved_notice());
                 cmd.execute().unwrap();
             }
+            _ => panic!("expected Commands::Atlassian"),
+        }
+    }
+
+    #[test]
+    fn migrate_is_not_a_moved_notice() {
+        let cli = parse(&["atlassian", "migrate", "secrets"]);
+        match cli.command {
+            Commands::Atlassian(cmd) => assert!(!cmd.is_moved_notice()),
             _ => panic!("expected Commands::Atlassian"),
         }
     }
@@ -142,9 +162,18 @@ mod tests {
 
         for removed in ["jira", "confluence", "convert", "auth"] {
             let hidden = sub
-                .find_subcommand(removed)
+                .find_subcommand_mut(removed)
                 .unwrap_or_else(|| panic!("hidden stub `{removed}` must be registered"));
             assert!(hidden.is_hide_set(), "`{removed}` must be hidden from help");
+            let hidden_help = hidden.render_long_help().to_string();
+            assert!(
+                hidden_help.contains("https://github.com/rust-works/jiraiya"),
+                "`{removed}` help missing URL: {hidden_help}"
+            );
+            assert!(
+                hidden_help.contains("omni-dev atlassian migrate secrets"),
+                "`{removed}` help missing migrate hint: {hidden_help}"
+            );
         }
     }
 
@@ -162,6 +191,23 @@ mod tests {
                 "--jql",
                 "project = ENG",
             ][..],
+            &[
+                "atlassian",
+                "jira",
+                "--profile",
+                "nonexistent",
+                "read",
+                "PROJ-1",
+            ][..],
+            &[
+                "--profile",
+                "nonexistent",
+                "atlassian",
+                "jira",
+                "read",
+                "PROJ-1",
+            ][..],
+            &["atlassian", "jira", "--profile"][..],
             &["atlassian", "jira", "--help"][..],
             &["atlassian", "jira", "-h"][..],
             &["atlassian", "confluence"][..],
@@ -182,11 +228,31 @@ mod tests {
         ] {
             let cli = parse(args);
             let err = match cli.command {
-                Commands::Atlassian(cmd) => cmd.execute().unwrap_err(),
+                Commands::Atlassian(cmd) => {
+                    assert!(cmd.is_moved_notice(), "{args:?}");
+                    cmd.execute().unwrap_err()
+                }
                 _ => panic!("expected Commands::Atlassian for {args:?}"),
             };
             let msg = err.to_string();
             assert_eq!(msg, MOVED_NOTICE, "unexpected error for {args:?}: {msg}");
         }
+    }
+
+    #[tokio::test]
+    async fn cli_execute_skips_profile_validation_for_moved_notice() {
+        let cli = parse(&["--profile", "definitely-not-a-profile", "atlassian"]);
+        cli.execute().await.unwrap();
+
+        let cli = parse(&[
+            "--profile",
+            "definitely-not-a-profile",
+            "atlassian",
+            "jira",
+            "read",
+            "PROJ-1",
+        ]);
+        let err = cli.execute().await.unwrap_err();
+        assert_eq!(err.to_string(), MOVED_NOTICE);
     }
 }

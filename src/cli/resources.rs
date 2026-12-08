@@ -1,10 +1,12 @@
 //! `omni-dev resources` — embedded reference content (specs, etc.) shared
 //! with the MCP `omni-dev://` resource family.
 
+use std::io::Write;
+
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
 
-use crate::resources;
+use crate::resources::{self, Resource};
 
 /// Embedded resource operations.
 #[derive(Parser)]
@@ -48,26 +50,29 @@ impl ResourcesCommand {
 impl ShowCommand {
     /// Executes `resources show`.
     pub fn execute(self) -> Result<()> {
-        let canonical = normalize_id(&self.id);
-        if let Some(r) = resources::get(canonical) {
-            // Raw content only — no header. `print!` (not `println!`) so a
-            // trailing newline is not appended to content that may not
-            // have one.
-            print!("{}", r.content);
-            Ok(())
+        show_from(&self.id, resources::REGISTRY, &mut std::io::stdout())
+    }
+}
+
+/// Looks up `id` in `registry` and writes its raw content to `out`.
+fn show_from(id: &str, registry: &[Resource], out: &mut impl Write) -> Result<()> {
+    let canonical = normalize_id(id);
+    if let Some(r) = registry.iter().find(|r| r.id == canonical) {
+        // Raw content only — no header. `write!` (not `writeln!`) so a
+        // trailing newline is not appended to content that may not have one.
+        write!(out, "{}", r.content)?;
+        Ok(())
+    } else {
+        let known: Vec<&str> = registry.iter().map(|r| r.id).collect();
+        if known.is_empty() {
+            Err(anyhow!(
+                "unknown resource `{id}` (no embedded resources are registered)",
+            ))
         } else {
-            let known = resources::known_ids_csv();
-            if known.is_empty() {
-                Err(anyhow!(
-                    "unknown resource `{id}` (no embedded resources are registered)",
-                    id = self.id,
-                ))
-            } else {
-                Err(anyhow!(
-                    "unknown resource `{id}`; known: {known}",
-                    id = self.id,
-                ))
-            }
+            Err(anyhow!(
+                "unknown resource `{id}`; known: {known}",
+                known = known.join(", "),
+            ))
         }
     }
 }
@@ -93,6 +98,12 @@ fn normalize_id(input: &str) -> &str {
 mod tests {
     use super::*;
     use crate::cli::{Cli, Commands};
+
+    const SAMPLE_REGISTRY: &[Resource] = &[Resource {
+        id: "specs/example",
+        content: "# Example Spec\n",
+        mime_type: "text/markdown",
+    }];
 
     #[test]
     fn normalize_id_strips_scheme() {
@@ -122,16 +133,29 @@ mod tests {
     }
 
     #[test]
-    fn show_unknown_id_errors() {
+    fn show_unknown_id_errors_when_registry_empty() {
         let cmd = ShowCommand {
             id: "specs/does-not-exist".into(),
         };
         let err = cmd.execute().expect_err("unknown id must error");
         let chain = format!("{err:#}");
         assert!(
-            chain.contains("unknown resource"),
-            "missing prefix: {chain}"
+            chain.contains("unknown resource") && chain.contains("no embedded resources"),
+            "unexpected error: {chain}"
         );
+    }
+
+    #[test]
+    fn show_from_writes_raw_content_and_lists_known_on_miss() {
+        let mut buf = Vec::new();
+        show_from("omni-dev://specs/example", SAMPLE_REGISTRY, &mut buf).unwrap();
+        assert_eq!(String::from_utf8(buf).unwrap(), "# Example Spec\n");
+
+        let mut buf = Vec::new();
+        let err = show_from("specs/missing", SAMPLE_REGISTRY, &mut buf).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("unknown resource `specs/missing`"), "{msg}");
+        assert!(msg.contains("known: specs/example"), "{msg}");
     }
 
     #[test]

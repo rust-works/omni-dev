@@ -87,7 +87,7 @@ pub enum Commands {
     Config(config::ConfigCommand),
     /// Atlassian functionality has moved to jiraiya.
     #[command(
-        about = "All Atlassian (Jira and Confluence) functionality has moved to jiraiya: https://github.com/rust-works/jiraiya",
+        about = atlassian::MOVED_ABOUT,
         long_about = atlassian::MOVED_NOTICE,
     )]
     Atlassian(atlassian::AtlassianCommand),
@@ -172,6 +172,15 @@ impl Cli {
 
     /// Executes the CLI command.
     pub async fn execute(self) -> Result<()> {
+        // Bare `omni-dev atlassian` and the removed Atlassian subcommands
+        // (`jira`, `confluence`, `convert`, `auth`) only print the jiraiya
+        // notice and never read settings; bypass profile propagation and
+        // validation so `--profile` or `OMNI_DEV_PROFILE` never shadows the
+        // migration notice (#2298).
+        if matches!(&self.command, Commands::Atlassian(cmd) if cmd.is_moved_notice()) {
+            return self.command.dispatch().await;
+        }
+
         self.propagate_profile_flag();
 
         // Validate the selected profile once, before dispatch, so a typo fails
