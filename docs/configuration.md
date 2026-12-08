@@ -1178,24 +1178,16 @@ Complete example configurations for different project types:
 - 📝 [Examples](examples.md) - Real-world examples  
 - 💬 [GitHub Discussions](https://github.com/rust-works/omni-dev/discussions) - Community support
 
-## Atlassian authentication
+## Atlassian authentication (moved to jiraiya)
 
-Cloud credentials use `ATLASSIAN_INSTANCE_URL`, `ATLASSIAN_EMAIL`, and
-`ATLASSIAN_API_TOKEN` (Basic). Self-hosted Jira/Confluence PAT credentials use
-`ATLASSIAN_INSTANCE_URL` and `ATLASSIAN_PAT` (Bearer), without email.
-Configure one token mode only. Both token keys accept `_FILE` and `_COMMAND`.
-Process sources override the selected settings profile; a selected profile does
-not inherit the base `env`.
-
-Instance URLs from `atlassian auth login`, `ATLASSIAN_INSTANCE_URL`,
-`--instance`, and `OMNI_DEV_ATLASSIAN_INSTANCE` are validated before any
-credentials are sent: plain `http://` is refused (never allowed for Atlassian
-Cloud; Server/Data Center on a trusted private network requires
-`OMNI_DEV_ATLASSIAN_ALLOW_INSECURE_HTTP=1`, while loopback addresses need no
-opt-in), as are missing schemes, embedded userinfo, query strings, fragments,
-and browser paths on Cloud hosts. See [Atlassian PAT setup and compatibility](user-guide.md#serverdata-center-personal-access-tokens)
-and [Instance URL validation](user-guide.md#instance-url-validation)
-for login, verification, mode switching, context-path examples and limitations.
+Jira and Confluence functionality moved to
+[rust-works/jiraiya](https://github.com/rust-works/jiraiya). Existing
+`ATLASSIAN_*` entries in `~/.omni-dev/settings.json` are left untouched so you
+can copy them across with `omni-dev atlassian migrate secrets` (see
+[Migrating to jiraiya](user-guide.md#migrating-to-jiraiya) and jiraiya's
+[migrating from omni-dev guide](https://github.com/rust-works/jiraiya/blob/main/docs/migrating-from-omni-dev.md)).
+`ATLASSIAN_API_TOKEN` and `ATLASSIAN_PAT` stay registered as secret variables
+for redaction and child-environment scrubbing.
 
 ## Daemon and MCP tracing settings
 

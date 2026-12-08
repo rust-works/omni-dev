@@ -20,7 +20,7 @@
     <li><strong>Contextual awareness</strong> &mdash; understands project structure, conventions, and prior work.</li>
     <li><strong>Safe amendments</strong> &mdash; improve single or batched commit messages with working-directory validation.</li>
     <li><strong>PR creation</strong> &mdash; generate complete pull request descriptions in one command.</li>
-    <li><strong>Atlassian integration</strong> &mdash; read and write Jira issues and Confluence pages, with JFM &harr; ADF conversion.</li>
+    <li><strong>Datadog queries</strong> &mdash; query metrics, logs, monitors, dashboards, SLOs, and hosts from the terminal or MCP.</li>
     <li><strong>Browser bridge</strong> &mdash; drive authenticated HTTP requests through a logged-in browser tab without exfiltrating its cookies or tokens.</li>
     <li><strong>Media transcripts</strong> &mdash; fetch YouTube captions as SRT, VTT, TXT, or JSON, with language fallback and optional ASR/translation.</li>
     <li><strong>Conversation history</strong> &mdash; export your Claude Code sessions to versionable JSONL and Markdown for work-logs and review.</li>
@@ -43,63 +43,21 @@
 <section id="demo" class="demo-wide">
   <h2>Demo</h2>
   <p class="demo-caption">
-    Seven short asciicasts &mdash; each paired with the artefact it produces.
+    Five short asciicasts &mdash; each paired with the artefact it produces.
     The source for every cast lives at
     <a href="https://github.com/rust-works/omni-dev-demo">rust-works/omni-dev-demo</a>.
+    (Jira and Confluence integration has moved to <a href="https://github.com/rust-works/jiraiya">jiraiya</a>.)
   </p>
 
   <div class="tabs" role="tablist" aria-label="omni-dev demos">
-    <button class="tab is-active" role="tab" id="tab-jira"       aria-selected="true"  aria-controls="panel-jira"       data-tab="jira">Jira</button>
-    <button class="tab"           role="tab" id="tab-confluence" aria-selected="false" aria-controls="panel-confluence" data-tab="confluence" tabindex="-1">Confluence</button>
-    <button class="tab"           role="tab" id="tab-pr"         aria-selected="false" aria-controls="panel-pr"         data-tab="pr"         tabindex="-1">Create PR</button>
+    <button class="tab is-active" role="tab" id="tab-pr"         aria-selected="true"  aria-controls="panel-pr"         data-tab="pr">Create PR</button>
     <button class="tab"           role="tab" id="tab-twiddle"    aria-selected="false" aria-controls="panel-twiddle"    data-tab="twiddle"    tabindex="-1">Twiddle commits</button>
     <button class="tab"           role="tab" id="tab-browser"    aria-selected="false" aria-controls="panel-browser"    data-tab="browser"    tabindex="-1">Browser bridge</button>
     <button class="tab"           role="tab" id="tab-youtube"    aria-selected="false" aria-controls="panel-youtube"    data-tab="youtube"    tabindex="-1">YouTube transcript</button>
     <button class="tab"           role="tab" id="tab-history"    aria-selected="false" aria-controls="panel-history"    data-tab="history"    tabindex="-1">Claude history</button>
   </div>
 
-  <div class="tab-panel is-active" role="tabpanel" id="panel-jira" aria-labelledby="tab-jira" data-panel="jira">
-    <p class="panel-caption">
-      A bug-report JFM file exercises nested numbered/bulleted lists, a warning panel,
-      a task list with mixed states, dates and status pills, an inline code mark, a
-      fenced JavaScript code block, a pipe table, and an expand block. One CLI call
-      creates the issue in Jira; <code>jira read</code> rolls it back to identical
-      Markdown.
-    </p>
-    <div class="demo-grid">
-      <div class="demo-cast"><div id="cast-jira" class="asciinema-player-wrap"></div></div>
-      <div class="demo-renders">
-        <figure>
-          <a href="{{ get_url(path='screenshots/jira-issue.png') }}" target="_blank" rel="noopener">
-            <img src="{{ get_url(path='screenshots/jira-issue.png') }}" alt="Resulting Jira issue page rendered in Atlassian Cloud" loading="lazy">
-          </a>
-          <figcaption>Resulting Jira issue &mdash; panel, dates, status pills, nested lists, task list, code block, table, and expand all rendered from the JFM source.</figcaption>
-        </figure>
-      </div>
-    </div>
-  </div>
-
-  <div class="tab-panel" role="tabpanel" id="panel-confluence" aria-labelledby="tab-confluence" data-panel="confluence" hidden>
-    <p class="panel-caption">
-      A Q3 priorities JFM file exercises Confluence-specific elements: a two-column
-      layout, a decision list, a nested expand block, an info panel containing a
-      warning panel, plus the inline-comment anchor that gets attached in a separate
-      CLI call.
-    </p>
-    <div class="demo-grid">
-      <div class="demo-cast"><div id="cast-confluence" class="asciinema-player-wrap"></div></div>
-      <div class="demo-renders">
-        <figure>
-          <a href="{{ get_url(path='screenshots/confluence-page.png') }}" target="_blank" rel="noopener">
-            <img src="{{ get_url(path='screenshots/confluence-page.png') }}" alt="Resulting Confluence page rendered in Atlassian Cloud" loading="lazy">
-          </a>
-          <figcaption>Resulting Confluence page &mdash; the yellow highlight on &ldquo;thundering herd&rdquo; (further down) is the inline-comment anchor from the second command.</figcaption>
-        </figure>
-      </div>
-    </div>
-  </div>
-
-  <div class="tab-panel" role="tabpanel" id="panel-pr" aria-labelledby="tab-pr" data-panel="pr" hidden>
+  <div class="tab-panel is-active" role="tabpanel" id="panel-pr" aria-labelledby="tab-pr" data-panel="pr">
     <p class="panel-caption">
       Three commits ahead of <code>main</code>. <code>omni-dev git branch create pr</code>
       reads the commits, asks Claude for a PR title and body that summarises them,
@@ -264,8 +222,6 @@ Here's the plan: extract a Format enum…</pre>
 <script>
   (function () {
     const casts = {
-      jira:       '{{ get_url(path="demo-jira.cast") }}',
-      confluence: '{{ get_url(path="demo-confluence.cast") }}',
       pr:         '{{ get_url(path="demo-pr.cast") }}',
       twiddle:    '{{ get_url(path="demo-twiddle.cast") }}',
       browser:    '{{ get_url(path="demo-browser.cast") }}',
@@ -313,7 +269,7 @@ Here's the plan: extract a Format enum…</pre>
     });
 
     // Eager-init the visible (first) tab so the cast starts on load.
-    activate('jira');
+    activate('pr');
   })();
 </script>
 {% endblock %}

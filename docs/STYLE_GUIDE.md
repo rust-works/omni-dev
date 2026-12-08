@@ -1225,17 +1225,17 @@ required to rewrite history once a commit has been merged to `main`.
 
 ---
 
-## STYLE-0024: Wiremock tests for Atlassian client methods
+## STYLE-0024: Wiremock tests for HTTP client methods
 
 **Tags:** `testing`, `api-design`
 
 ### Situation
 
-Adding a new public method to `AtlassianClient` in `src/atlassian/client.rs`.
+Adding a new public method to an HTTP REST client (such as `DatadogClient` in `src/datadog/client.rs`).
 
 ### Guidance
 
-Every new public method on `AtlassianClient` must have corresponding `#[tokio::test]`
+Every new public method on an HTTP client must have corresponding `#[tokio::test]`
 tests using `wiremock::MockServer`. At minimum, cover three cases:
 
 1. **Success** — mock the expected HTTP method and path, return a valid response, and
@@ -1285,7 +1285,7 @@ HTTP layer uncovered, which CI coverage checks will flag as a patch coverage gap
 
 ### Situation
 
-Adding or modifying a CLI command in `src/cli/atlassian/`.
+Adding or modifying a CLI command that wraps an HTTP or daemon client (e.g. under `src/cli/datadog/`).
 
 ### Guidance
 
@@ -1466,9 +1466,8 @@ inner seam with a constructed value and **never mutate the process-global
 environment**. Pick the seam by what is read:
 
 1. **Resolved domain value** — incidental config. Provide a `*_from(value)`
-   constructor alongside the env-resolving entry point. (e.g.
-   [`create_client_from`](../src/cli/atlassian/helpers.rs),
-   [`DatadogClient::from_credentials`](../src/datadog/client.rs).)
+   constructor alongside the env-resolving entry point (e.g.
+   [`DatadogClient::from_credentials`](../src/datadog/client.rs)).
 
    ```rust
    pub fn create_client() -> Result<(Client, String)> {
@@ -1523,9 +1522,9 @@ quality* the agent actually reads.
 ### Guidance
 
 Every tool description and parameter doc comment must satisfy this checklist.
-The reference exemplars are [`LinkCreateParams`](../src/mcp/jira_tools.rs)
-(`inward`/`outward` with the concrete `Blocks` example) and the
-[`git_*` tool descriptions](../src/mcp/git_tools.rs).
+The reference exemplars are the
+[`git_*` tool descriptions](../src/mcp/git_tools.rs) and
+[`datadog_*` tool descriptions](../src/mcp/datadog_tools.rs).
 
 **Tool-level `description`:**
 
@@ -1535,9 +1534,9 @@ The reference exemplars are [`LinkCreateParams`](../src/mcp/jira_tools.rs)
    equivalent subcommand: ``Mirrors `omni-dev <subcommand>`.`` The clap
    subcommand's doc comment carries the reverse, ending with
    ``(mirrors the `<tool_name>` MCP tool)`` (see
-   [src/cli/atlassian/jira/link.rs](../src/cli/atlassian/jira/link.rs)). The
-   two must stay in lock-step. A tool with no CLI equivalent (e.g.
-   `atlassian_convert`'s `system_prompt` override) says so explicitly.
+   [src/cli/datadog/](../src/cli/datadog/)). The
+   two must stay in lock-step. A tool with no CLI equivalent (or an MCP-only
+   parameter like `ai_chat`'s `system_prompt` override) says so explicitly.
 3. **"When to use vs `<sibling>`"** wherever two tools overlap or could be
    confused (e.g. updating a body via `jira_write` vs setting hierarchy via
    `jira_link_parent`; `jira_link_create` vs `jira_link_parent`). One sentence

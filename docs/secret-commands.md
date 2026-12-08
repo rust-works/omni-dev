@@ -16,9 +16,12 @@ applies: the process environment beats settings.json, so an exported
 
 `_COMMAND` fetches the secret **on demand** from a store that does not keep it as
 plaintext on disk. The secrets covered are the ones listed under each service's
-own page (AI backends, Jev, Atlassian, Datadog, Snowflake, the browser bridge). The
-Gmail and Drive secrets moved to [gwi](https://github.com/rust-works/gwi)
-([ADR-0095](adrs/adr-0095.md)), which documents its own `_COMMAND` support.
+own page (AI backends, Jev, Datadog, Snowflake, the browser bridge, and the
+Anthropic gateway). The Gmail and Drive secrets moved to
+[gwi](https://github.com/rust-works/gwi) ([ADR-0095](adrs/adr-0095.md)), and
+Atlassian secrets moved to [jiraiya](https://github.com/rust-works/jiraiya)
+(`omni-dev atlassian migrate secrets` copies `_FILE` and `_COMMAND` entries
+verbatim without resolving them).
 
 ## What it protects, and what it does not
 
@@ -49,8 +52,8 @@ session), not omni-dev's; check it before relying on it for the threat above.
 ```sh
 # macOS keychain item with an empty trusted-application list (`-T ""`), so
 # macOS asks before any program, `security` included, reads it.
-security add-generic-password -s omni-dev-atlassian -a "$USER" -w -T ""
-ATLASSIAN_API_TOKEN_COMMAND='/usr/bin/security find-generic-password -s omni-dev-atlassian -w'
+security add-generic-password -s omni-dev-datadog -a "$USER" -w -T ""
+DATADOG_API_KEY_COMMAND='/usr/bin/security find-generic-password -s omni-dev-datadog -w'
 ```
 
 The keychain prompt behaviour is macOS's and has not been verified here on every
@@ -129,8 +132,3 @@ logout` removes the `NAME`, `NAME_FILE` and `NAME_COMMAND` entries.
 
 Reading the OS keychain directly, without a command, is not built; see
 [ADR-0090](adrs/adr-0090.md).
-
-Atlassian Server/Data Center PATs use `ATLASSIAN_PAT_COMMAND` (or
-`ATLASSIAN_PAT_FILE`) instead of `ATLASSIAN_API_TOKEN_COMMAND`. Configure only one
-authentication mode. `atlassian_auth_status` counts these sources without running
-them. See [PAT authentication](user-guide.md#serverdata-center-personal-access-tokens).
