@@ -289,9 +289,9 @@ never modifies or removes the originals.
 Every secret variable listed above also accepts a `<NAME>_FILE` companion
 naming an absolute path to a file holding the secret, instead of the value
 itself — the Docker/Kubernetes secrets convention. See
-[ADR-0089](adrs/adr-0089.md) for the resolution rules. `auth login` writing a
-secret removes its `_FILE` companion from the same map, and `auth logout`
-removes both.
+[ADR-0089](adrs/adr-0089.md) for the resolution rules. Writing a secret
+through `Settings::upsert_env_vars_in` removes its `_FILE` companion from the
+same map, and `Settings::remove_env_vars_in` removes both.
 
 ### `local/`
 

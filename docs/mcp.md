@@ -93,8 +93,8 @@ The block is loaded once at process start for `log_level`, and per call for
 effect without restarting the server, but a new `log_level` needs a restart
 (the tracing subscriber is installed once).
 
-Because the file can carry credentials in its `env` map, place it inside a
-`0700` `~/.omni-dev/` (the `auth login` flows already harden it to `0600`).
+Because the file can carry credentials in its `env` map, keep it `0600` inside a
+`0700` `~/.omni-dev/`.
 
 It can also be combined with an MCP client `env` block — e.g. setting
 `RUST_LOG` in Claude Desktop's config still overrides `settings.mcp.log_level`.
