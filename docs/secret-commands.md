@@ -16,13 +16,16 @@ applies: the process environment beats settings.json, so an exported
 
 `_COMMAND` fetches the secret **on demand** from a store that does not keep it as
 plaintext on disk. The secrets covered are the ones listed under each service's
-own page (AI backends, Jev, Snowflake, the browser bridge, and the
-Anthropic gateway). The Gmail and Drive secrets moved to
-[gwi](https://github.com/rust-works/gwi) ([ADR-0095](adrs/adr-0095.md)),
-Atlassian secrets moved to [jiraiya](https://github.com/rust-works/jiraiya)
-(`omni-dev atlassian migrate secrets` copies `_FILE` and `_COMMAND` entries
-verbatim without resolving them), and Datadog functionality was removed in
-favour of [pup](https://github.com/DataDog/pup).
+own page (AI backends, Jev, Snowflake, and the browser bridge). The Gmail and
+Drive secrets moved to [gwi](https://github.com/rust-works/gwi)
+([ADR-0095](adrs/adr-0095.md)), Atlassian secrets moved to
+[jiraiya](https://github.com/rust-works/jiraiya) (`omni-dev atlassian migrate
+secrets` copies `_FILE` and `_COMMAND` entries verbatim without resolving them),
+Datadog functionality was removed in favour of
+[pup](https://github.com/DataDog/pup), and the Anthropic gateway was removed in
+favour of [airmate](https://github.com/rust-works/airmate) (though
+`OMNI_DEV_GATEWAY_API_KEY` and `OMNI_DEV_GATEWAY_TOKEN` stay registered in
+`SECRET_ENV_VARS` for redaction and child-environment scrubbing).
 
 ## What it protects, and what it does not
 

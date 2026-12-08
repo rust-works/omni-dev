@@ -112,7 +112,8 @@ honestly (the `⚠` marks in its own columns).
 (Atlassian Jira and Confluence tooling moved to
 [jiraiya](https://github.com/rust-works/jiraiya); Gmail and Drive moved to
 [gwi](https://github.com/rust-works/gwi); Datadog functionality was removed
-in favour of [pup](https://github.com/DataDog/pup).)
+in favour of [pup](https://github.com/DataDog/pup); the Anthropic gateway was
+removed in favour of [airmate](https://github.com/rust-works/airmate).)
 
 Beyond commit tooling, omni-dev also ships a supervised **daemon** that
 hosts a **browser bridge** (an authenticated proxy that runs requests
@@ -404,19 +405,21 @@ omni-dev sessions list
 
 Runs on the daemon, so it is Unix-only.
 
-### 🔀 Anthropic Gateway
+### 🔀 Anthropic Gateway (removed — use `airmate`)
 
-`omni-dev ai gateway` serves the Anthropic Messages API in front of a model
-that speaks the OpenAI protocol (OpenAI, Ollama, LM Studio, vLLM, OpenRouter,
-Fireworks), so Claude Code and the Anthropic SDKs can use it. It runs
-standalone or as the daemon's `anthropic-gateway` service, on `127.0.0.1`
-behind a token. See [docs/anthropic-gateway.md](docs/anthropic-gateway.md).
+The Anthropic Messages gateway (`omni-dev ai gateway` and the daemon's
+`anthropic-gateway` service) has been removed from omni-dev in favour of
+**[airmate](https://github.com/rust-works/airmate)**, a standalone local AI
+router covering the same ground and more. Install it from its repository:
 
 ```bash
-OMNI_DEV_GATEWAY_UPSTREAM_URL=http://localhost:11434 OMNI_DEV_GATEWAY_MODEL=qwen3-coder \
-  omni-dev ai gateway serve
-eval "$(omni-dev ai gateway env)" && claude
+cargo install --git https://github.com/rust-works/airmate airmate
 ```
+
+Replace `omni-dev ai gateway serve` / `env` / `fields` with `airmate serve` /
+`env` / `fields`, `OMNI_DEV_GATEWAY_*` with `AIRMATE_*`, and regenerate client
+settings with `airmate env` (stop omni-dev's gateway first, as both default to
+port 9997).
 
 ### ⚖️ Jev Judgments
 
