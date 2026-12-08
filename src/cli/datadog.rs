@@ -1,407 +1,272 @@
-//! Datadog CLI commands (read-only).
+//! Datadog CLI stub pointing to `pup`.
+//!
+//! All Datadog functionality has been removed from omni-dev in favour of
+//! Datadog's official CLI, [pup](https://github.com/DataDog/pup) (#2300).
+//! The removed subcommands stay behind as hidden stubs that accept any
+//! arguments or flags and exit non-zero with a pointer to `pup`.
 
-pub(crate) mod auth;
-pub(crate) mod dashboard;
-pub(crate) mod downtime;
-pub(crate) mod events;
-pub(crate) mod format;
-pub(crate) mod helpers;
-pub(crate) mod hosts;
-pub(crate) mod logs;
-pub(crate) mod metrics;
-pub(crate) mod monitor;
-pub(crate) mod slo;
-
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 
-use crate::datadog::client::DatadogClient;
+/// Short one-line summary for `omni-dev --help` and `-h`.
+pub const REMOVED_ABOUT: &str =
+    "Datadog functionality has been removed from omni-dev. Use pup instead: \
+     https://github.com/DataDog/pup";
 
-/// Datadog: read-only API operations.
+/// Full notice printed by `omni-dev datadog`, `omni-dev datadog --help`,
+/// and any removed Datadog subcommand.
+pub const REMOVED_NOTICE: &str = "\
+Datadog functionality has been removed from omni-dev.
+Use pup, Datadog's CLI, instead:
+https://github.com/DataDog/pup";
+
+/// Datadog functionality has been removed from omni-dev.
 #[derive(Parser)]
+#[command(about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
 pub struct DatadogCommand {
     /// The Datadog subcommand to execute.
     #[command(subcommand)]
-    pub command: DatadogSubcommands,
+    pub command: Option<DatadogSubcommands>,
 }
 
-/// Datadog subcommands.
+/// Arguments of a removed Datadog subcommand.
+///
+/// Accepts and ignores every argument or flag (including `--help`) so every
+/// historical invocation prints [`REMOVED_NOTICE`] and exits non-zero instead
+/// of clap's "unrecognized subcommand".
+#[derive(Parser)]
+#[command(
+    disable_help_flag = true,
+    disable_help_subcommand = true,
+    ignore_errors = true
+)]
+pub struct RemovedSubcommand {
+    /// Ignored; the subcommand has been removed in favour of `pup`.
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        num_args = 0..,
+        hide = true
+    )]
+    args: Vec<String>,
+}
+
+impl RemovedSubcommand {
+    /// Always fails with [`REMOVED_NOTICE`].
+    fn execute(self) -> Result<()> {
+        bail!("{REMOVED_NOTICE}");
+    }
+}
+
+/// Removed Datadog subcommands.
 #[derive(Subcommand)]
 pub enum DatadogSubcommands {
-    /// Manages Datadog API credentials.
-    Auth(auth::AuthCommand),
-    /// Inspects Datadog dashboards.
-    Dashboard(dashboard::DashboardCommand),
-    /// Inspects Datadog scheduled downtimes.
-    Downtime(downtime::DowntimeCommand),
-    /// Inspects the Datadog events stream.
-    Events(events::EventsCommand),
-    /// Inspects Datadog reporting hosts.
-    Hosts(hosts::HostsCommand),
-    /// Searches Datadog logs.
-    Logs(logs::LogsCommand),
-    /// Queries Datadog metrics.
-    Metrics(metrics::MetricsCommand),
-    /// Inspects Datadog monitors.
-    Monitor(monitor::MonitorCommand),
-    /// Inspects Datadog Service Level Objectives.
-    Slo(slo::SloCommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Auth(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Dashboard(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Downtime(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Events(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Hosts(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Logs(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Metrics(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Monitor(RemovedSubcommand),
+    /// Removed in favour of `pup`.
+    #[command(hide = true, about = REMOVED_ABOUT, long_about = REMOVED_NOTICE)]
+    Slo(RemovedSubcommand),
 }
 
 impl DatadogCommand {
     /// Executes the Datadog command.
-    ///
-    /// `auth` manages credentials and must run without them; every other
-    /// subcommand needs an authenticated client, which is resolved **once**
-    /// here and threaded down so each leaf takes `&DatadogClient` and stays
-    /// free of process env (issue #1030).
-    pub async fn execute(self) -> Result<()> {
+    pub fn execute(self) -> Result<()> {
         match self.command {
-            DatadogSubcommands::Auth(cmd) => cmd.execute().await,
-            data => {
-                // The one `create_client` call for the read-only surface.
-                let (client, _site) = helpers::create_client()?;
-                data.dispatch(&client).await
+            None => {
+                println!("{REMOVED_NOTICE}");
+                Ok(())
             }
-        }
-    }
-}
-
-impl DatadogSubcommands {
-    /// Routes a non-`Auth` subcommand against the shared client. Kept separate
-    /// from credential resolution so it is testable without env (tests pass a
-    /// client pointed at an unreachable URL). The `Auth` arm is unreachable
-    /// because it is handled before client resolution in
-    /// [`DatadogCommand::execute`].
-    async fn dispatch(self, client: &DatadogClient) -> Result<()> {
-        match self {
-            Self::Auth(_) => {
-                unreachable!("Auth is dispatched before client resolution")
-            }
-            Self::Dashboard(cmd) => cmd.execute(client).await,
-            Self::Downtime(cmd) => cmd.execute(client).await,
-            Self::Events(cmd) => cmd.execute(client).await,
-            Self::Hosts(cmd) => cmd.execute(client).await,
-            Self::Logs(cmd) => cmd.execute(client).await,
-            Self::Metrics(cmd) => cmd.execute(client).await,
-            Self::Monitor(cmd) => cmd.execute(client).await,
-            Self::Slo(cmd) => cmd.execute(client).await,
+            Some(
+                DatadogSubcommands::Auth(cmd)
+                | DatadogSubcommands::Dashboard(cmd)
+                | DatadogSubcommands::Downtime(cmd)
+                | DatadogSubcommands::Events(cmd)
+                | DatadogSubcommands::Hosts(cmd)
+                | DatadogSubcommands::Logs(cmd)
+                | DatadogSubcommands::Metrics(cmd)
+                | DatadogSubcommands::Monitor(cmd)
+                | DatadogSubcommands::Slo(cmd),
+            ) => cmd.execute(),
         }
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::cli::datadog::format::OutputFormat;
-    use crate::datadog::client::DatadogClient;
+    use crate::cli::{Cli, Commands};
+    use clap::CommandFactory;
 
-    /// A client pointed at an unreachable URL. Routing tests use it so a
-    /// command runs through dispatch -> mid -> leaf to the HTTP layer and fails
-    /// with a connection error — exercising the routing without touching
-    /// credentials, the process environment, or a mock server.
-    fn dead_client() -> DatadogClient {
-        DatadogClient::new("http://127.0.0.1:1", "api", "app").unwrap()
+    fn parse(args: &[&str]) -> Cli {
+        let mut argv = vec!["omni-dev"];
+        argv.extend_from_slice(args);
+        Cli::try_parse_from(argv).unwrap()
     }
 
     #[test]
-    fn datadog_subcommands_auth_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Auth(auth::AuthCommand {
-                command: auth::AuthSubcommands::Status(auth::StatusCommand),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Auth(_)));
+    fn bare_datadog_prints_removed_notice_and_succeeds() {
+        let cli = parse(&["datadog"]);
+        match cli.command {
+            Commands::Datadog(cmd) => {
+                assert!(cmd.command.is_none());
+                cmd.execute().unwrap();
+            }
+            _ => panic!("expected Commands::Datadog"),
+        }
     }
 
     #[test]
-    fn datadog_subcommands_metrics_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Metrics(metrics::MetricsCommand {
-                command: metrics::MetricsSubcommands::Query(metrics::query::QueryCommand {
-                    query: "m".into(),
-                    from: "1h".into(),
-                    to: None,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Metrics(_)));
-    }
+    fn help_shows_removed_notice_and_hides_all_removed_subcommands() {
+        let mut root = Cli::command();
+        let sub = root
+            .find_subcommand_mut("datadog")
+            .expect("datadog subcommand exists");
+        let long_help = sub.render_long_help().to_string();
+        assert!(long_help.contains("pup"), "{long_help}");
+        assert!(
+            long_help.contains("https://github.com/DataDog/pup"),
+            "{long_help}"
+        );
 
-    #[tokio::test]
-    async fn dispatch_routes_metrics_query() {
-        let cmd = DatadogSubcommands::Metrics(metrics::MetricsCommand {
-            command: metrics::MetricsSubcommands::Query(metrics::query::QueryCommand {
-                query: "m".into(),
-                from: "1h".into(),
-                to: None,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_monitor_get() {
-        let cmd = DatadogSubcommands::Monitor(monitor::MonitorCommand {
-            command: monitor::MonitorSubcommands::Get(monitor::get::GetCommand {
-                id: 1,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_monitor_list() {
-        let cmd = DatadogSubcommands::Monitor(monitor::MonitorCommand {
-            command: monitor::MonitorSubcommands::List(monitor::list::ListCommand {
-                name: None,
-                tags: None,
-                monitor_tags: None,
-                limit: 5,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_monitor_search() {
-        let cmd = DatadogSubcommands::Monitor(monitor::MonitorCommand {
-            command: monitor::MonitorSubcommands::Search(monitor::search::SearchCommand {
-                query: "q".into(),
-                limit: 5,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
+        for removed in [
+            "auth",
+            "dashboard",
+            "downtime",
+            "events",
+            "hosts",
+            "logs",
+            "metrics",
+            "monitor",
+            "slo",
+        ] {
+            let hidden = sub
+                .find_subcommand_mut(removed)
+                .unwrap_or_else(|| panic!("hidden stub `{removed}` must be registered"));
+            assert!(hidden.is_hide_set(), "`{removed}` must be hidden from help");
+            let hidden_help = hidden.render_long_help().to_string();
+            assert!(
+                hidden_help.contains("https://github.com/DataDog/pup"),
+                "`{removed}` help missing URL: {hidden_help}"
+            );
+        }
     }
 
     #[test]
-    fn datadog_subcommands_dashboard_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Dashboard(dashboard::DashboardCommand {
-                command: dashboard::DashboardSubcommands::List(dashboard::list::ListCommand {
-                    filter_shared: false,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Dashboard(_)));
+    fn every_removed_subcommand_invocation_fails_with_removed_notice() {
+        for args in [
+            &["datadog", "auth"][..],
+            &["datadog", "auth", "status"][..],
+            &["datadog", "auth", "login"][..],
+            &["datadog", "auth", "logout"][..],
+            &["datadog", "auth", "--help"][..],
+            &["datadog", "auth", "-h"][..],
+            &["datadog", "dashboard", "list", "--filter-shared"][..],
+            &["datadog", "dashboard", "get", "abc-123"][..],
+            &["datadog", "downtime", "list", "--active-only"][..],
+            &[
+                "datadog",
+                "events",
+                "list",
+                "--filter",
+                "service:api",
+                "--from",
+                "1h",
+            ][..],
+            &["datadog", "hosts", "list", "--filter", "env:prod"][..],
+            &[
+                "datadog",
+                "logs",
+                "search",
+                "--filter",
+                "status:error",
+                "--from",
+                "15m",
+            ][..],
+            &[
+                "datadog",
+                "metrics",
+                "query",
+                "--query",
+                "avg:system.cpu.user{*}",
+                "--from",
+                "1h",
+            ][..],
+            &["datadog", "metrics", "catalog", "list", "--host", "web-01"][..],
+            &["datadog", "monitor", "list", "--tags", "env:prod"][..],
+            &["datadog", "monitor", "get", "12345", "-o", "yaml"][..],
+            &["datadog", "monitor", "search", "--query", "status:alert"][..],
+            &[
+                "datadog",
+                "monitor",
+                "--profile",
+                "nonexistent",
+                "list",
+                "--tags",
+                "env:prod",
+            ][..],
+            &[
+                "--profile",
+                "nonexistent",
+                "datadog",
+                "monitor",
+                "list",
+                "--tags",
+                "env:prod",
+            ][..],
+            &["datadog", "monitor", "--profile"][..],
+            &["datadog", "monitor", "--help"][..],
+            &["datadog", "monitor", "-h"][..],
+            &["datadog", "slo", "list", "--tags", "team:platform"][..],
+            &["datadog", "slo", "get", "abc123"][..],
+        ] {
+            let cli = parse(args);
+            let err = match cli.command {
+                Commands::Datadog(cmd) => cmd.execute().unwrap_err(),
+                _ => panic!("expected Commands::Datadog for {args:?}"),
+            };
+            let msg = err.to_string();
+            assert_eq!(msg, REMOVED_NOTICE, "unexpected error for {args:?}: {msg}");
+        }
     }
 
     #[tokio::test]
-    async fn dispatch_routes_dashboard_list() {
-        let cmd = DatadogSubcommands::Dashboard(dashboard::DashboardCommand {
-            command: dashboard::DashboardSubcommands::List(dashboard::list::ListCommand {
-                filter_shared: true,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
+    async fn cli_execute_skips_profile_validation_for_removed_notice() {
+        let cli = parse(&["--profile", "definitely-not-a-profile", "datadog"]);
+        cli.execute().await.unwrap();
 
-    #[tokio::test]
-    async fn dispatch_routes_dashboard_get() {
-        let cmd = DatadogSubcommands::Dashboard(dashboard::DashboardCommand {
-            command: dashboard::DashboardSubcommands::Get(dashboard::get::GetCommand {
-                id: "abc".into(),
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[test]
-    fn datadog_subcommands_logs_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Logs(logs::LogsCommand {
-                command: logs::LogsSubcommands::Search(logs::search::SearchCommand {
-                    filter: "*".into(),
-                    from: "15m".into(),
-                    to: "now".into(),
-                    limit: 10,
-                    sort: logs::search::SortArg::TimestampDesc,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Logs(_)));
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_logs_search() {
-        let cmd = DatadogSubcommands::Logs(logs::LogsCommand {
-            command: logs::LogsSubcommands::Search(logs::search::SearchCommand {
-                filter: "*".into(),
-                from: "15m".into(),
-                to: "now".into(),
-                limit: 10,
-                sort: logs::search::SortArg::TimestampDesc,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[test]
-    fn datadog_subcommands_events_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Events(events::EventsCommand {
-                command: events::EventsSubcommands::List(events::list::ListCommand {
-                    filter: None,
-                    from: "1h".into(),
-                    to: "now".into(),
-                    limit: 10,
-                    sources: None,
-                    tags: None,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Events(_)));
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_events_list() {
-        let cmd = DatadogSubcommands::Events(events::EventsCommand {
-            command: events::EventsSubcommands::List(events::list::ListCommand {
-                filter: None,
-                from: "1h".into(),
-                to: "now".into(),
-                limit: 10,
-                sources: None,
-                tags: None,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[test]
-    fn datadog_subcommands_slo_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Slo(slo::SloCommand {
-                command: slo::SloSubcommands::List(slo::list::ListCommand {
-                    tags: None,
-                    query: None,
-                    ids: None,
-                    metrics_query: None,
-                    limit: 5,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Slo(_)));
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_slo_list() {
-        let cmd = DatadogSubcommands::Slo(slo::SloCommand {
-            command: slo::SloSubcommands::List(slo::list::ListCommand {
-                tags: None,
-                query: None,
-                ids: None,
-                metrics_query: None,
-                limit: 5,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_slo_get() {
-        let cmd = DatadogSubcommands::Slo(slo::SloCommand {
-            command: slo::SloSubcommands::Get(slo::get::GetCommand {
-                id: "abc".into(),
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[test]
-    fn datadog_subcommands_hosts_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Hosts(hosts::HostsCommand {
-                command: hosts::HostsSubcommands::List(hosts::list::ListCommand {
-                    filter: None,
-                    from: None,
-                    limit: 5,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Hosts(_)));
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_hosts_list() {
-        let cmd = DatadogSubcommands::Hosts(hosts::HostsCommand {
-            command: hosts::HostsSubcommands::List(hosts::list::ListCommand {
-                filter: None,
-                from: None,
-                limit: 5,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[test]
-    fn datadog_subcommands_downtime_variant() {
-        let cmd = DatadogCommand {
-            command: DatadogSubcommands::Downtime(downtime::DowntimeCommand {
-                command: downtime::DowntimeSubcommands::List(downtime::list::ListCommand {
-                    active_only: false,
-                    output: OutputFormat::Table,
-                }),
-            }),
-        };
-        assert!(matches!(cmd.command, DatadogSubcommands::Downtime(_)));
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_downtime_list() {
-        let cmd = DatadogSubcommands::Downtime(downtime::DowntimeCommand {
-            command: downtime::DowntimeSubcommands::List(downtime::list::ListCommand {
-                active_only: true,
-                output: OutputFormat::Table,
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_metrics_catalog_list() {
-        let cmd = DatadogSubcommands::Metrics(metrics::MetricsCommand {
-            command: metrics::MetricsSubcommands::Catalog(metrics::catalog::CatalogCommand {
-                command: metrics::catalog::CatalogSubcommands::List(
-                    metrics::catalog::list::ListCommand {
-                        host: None,
-                        from: None,
-                        output: OutputFormat::Table,
-                    },
-                ),
-            }),
-        });
-        // Verifies routing reaches the leaf's HTTP call without env.
-        assert!(cmd.dispatch(&dead_client()).await.is_err());
+        let cli = parse(&[
+            "--profile",
+            "definitely-not-a-profile",
+            "datadog",
+            "monitor",
+            "list",
+            "--tags",
+            "env:prod",
+        ]);
+        let err = cli.execute().await.unwrap_err();
+        assert_eq!(err.to_string(), REMOVED_NOTICE);
     }
 }

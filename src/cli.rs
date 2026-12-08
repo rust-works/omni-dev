@@ -48,7 +48,7 @@ pub use crate::claude::backend::AiBackend;
 #[derive(Parser)]
 #[command(name = "omni-dev")]
 #[command(
-    about = "AI-powered git commit rewriter, PR generator, and MCP server for git and Datadog.",
+    about = "AI-powered git commit rewriter, PR generator, and MCP server.",
     long_about = None
 )]
 // `-V` shows the bare crate version; `--version` adds git provenance (commit,
@@ -96,7 +96,11 @@ pub enum Commands {
     /// Daemon: host long-lived services (e.g. the browser bridge).
     #[cfg(unix)]
     Daemon(daemon::DaemonCommand),
-    /// Datadog: read-only API operations.
+    /// Datadog functionality has been removed in favour of pup.
+    #[command(
+        about = datadog::REMOVED_ABOUT,
+        long_about = datadog::REMOVED_NOTICE,
+    )]
     Datadog(datadog::DatadogCommand),
     /// Snowflake: run arbitrary SQL through the daemon's multiplexed sessions.
     #[cfg(unix)]
@@ -172,12 +176,17 @@ impl Cli {
 
     /// Executes the CLI command.
     pub async fn execute(self) -> Result<()> {
-        // Bare `omni-dev atlassian` and the removed Atlassian subcommands
-        // (`jira`, `confluence`, `convert`, `auth`) only print the jiraiya
-        // notice and never read settings; bypass profile propagation and
-        // validation so `--profile` or `OMNI_DEV_PROFILE` never shadows the
-        // migration notice (#2298).
-        if matches!(&self.command, Commands::Atlassian(cmd) if cmd.is_moved_notice()) {
+        // Bare `omni-dev atlassian`, the removed Atlassian subcommands
+        // (`jira`, `confluence`, `convert`, `auth`), and every `omni-dev
+        // datadog` invocation only print a removal/migration notice and never
+        // read settings; bypass profile propagation and validation so
+        // `--profile` or `OMNI_DEV_PROFILE` never shadows the notice
+        // (#2298, #2300).
+        if matches!(
+            &self.command,
+            Commands::Atlassian(cmd) if cmd.is_moved_notice()
+        ) || matches!(&self.command, Commands::Datadog(_))
+        {
             return self.command.dispatch().await;
         }
 
@@ -208,7 +217,7 @@ impl Commands {
             Self::Browser(cmd) => cmd.execute().await,
             #[cfg(unix)]
             Self::Daemon(cmd) => cmd.execute().await,
-            Self::Datadog(cmd) => cmd.execute().await, // patchcov: coverage ignore-line reason="process-bound: the command opens a real network or daemon connection, or reads the real stdin and credentials, so a test cannot dispatch it; each command is covered through its own run_* seams"
+            Self::Datadog(cmd) => cmd.execute(),
             #[cfg(unix)]
             Self::Snowflake(cmd) => cmd.execute().await, // patchcov: coverage ignore-line reason="process-bound: the command opens a real network or daemon connection, or reads the real stdin and credentials, so a test cannot dispatch it; each command is covered through its own run_* seams"
             #[cfg(unix)]

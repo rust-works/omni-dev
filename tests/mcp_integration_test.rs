@@ -121,7 +121,7 @@ async fn all_tools_advertise_descriptions_and_param_schemas() -> Result<()> {
     let (client, server_handle) = spawn_server().await;
     let tools = client.list_tools(Option::default()).await?;
     assert!(
-        tools.tools.len() >= 25,
+        tools.tools.len() >= 20,
         "unexpectedly few tools ({}) — did a tool_router get dropped from OmniDevServer::new()?",
         tools.tools.len()
     );
@@ -217,6 +217,26 @@ async fn atlassian_jira_and_confluence_tools_are_not_advertised() -> Result<()> 
         moved.is_empty(),
         "tools that moved to jiraiya-mcp: {moved:?}"
     );
+
+    client.cancel().await?;
+    let _ = server_handle.await;
+    Ok(())
+}
+
+/// All 14 Datadog tools were removed in favour of `pup` (#2300): a client of
+/// the omni-dev MCP server must see none of them, over the real transport.
+#[tokio::test]
+async fn datadog_tools_are_not_advertised() -> Result<()> {
+    let (client, server_handle) = spawn_server().await;
+    let tools = client.list_tools(Option::default()).await?;
+
+    let removed: Vec<&str> = tools
+        .tools
+        .iter()
+        .map(|t| t.name.as_ref())
+        .filter(|name| name.starts_with("datadog_"))
+        .collect();
+    assert!(removed.is_empty(), "removed Datadog tools: {removed:?}");
 
     client.cancel().await?;
     let _ = server_handle.await;

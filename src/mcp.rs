@@ -9,7 +9,6 @@ pub mod browser_tools;
 pub mod cancel;
 pub mod config_tools;
 pub mod content_input;
-pub mod datadog_tools;
 pub mod error;
 pub mod git_tools;
 pub mod jev_tools;

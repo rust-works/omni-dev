@@ -10,8 +10,8 @@
 /// resolution depends on it (`dirs::home_dir()` /
 /// `Settings::get_settings_path()`).
 ///
-/// Every HOME-mutating test-support module (Datadog, the
-/// `ai_chat`/`cli::ai::chat` provider tests, …) aliases this **one** static
+/// Every HOME-mutating test-support module (the `ai_chat`/`cli::ai::chat`
+/// provider tests, …) aliases this **one** static
 /// rather than declaring its own `Mutex<()>`. Independent per-module mutexes
 /// provide no mutual exclusion against each other — each only serialises its
 /// own module's tests — while `HOME` itself is shared process-wide state, so

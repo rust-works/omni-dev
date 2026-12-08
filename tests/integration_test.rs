@@ -2519,3 +2519,130 @@ fn binary_atlassian_notice_and_removed_subcommands() {
         );
     }
 }
+
+/// `omni-dev datadog` and its help point at `pup`; every removed subcommand
+/// prints the same notice and exits non-zero regardless of arguments, flags, or
+/// `--profile` / `OMNI_DEV_PROFILE` (#2300).
+#[test]
+fn binary_datadog_notice_and_removed_subcommands() {
+    // Bare `omni-dev datadog` shows the removed notice with the `pup` link,
+    // even if `OMNI_DEV_PROFILE` names an unknown profile.
+    let bare = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+        .arg("datadog")
+        .env("OMNI_DEV_LOG_DISABLE", "1")
+        .env("OMNI_DEV_PROFILE", "nonexistent-profile")
+        .output()
+        .expect("failed to run binary");
+    assert!(bare.status.success());
+    let bare_out = String::from_utf8_lossy(&bare.stdout);
+    assert!(
+        bare_out.contains("Datadog functionality has been removed from omni-dev."),
+        "stdout: {bare_out}"
+    );
+    assert!(
+        bare_out.contains("https://github.com/DataDog/pup"),
+        "stdout: {bare_out}"
+    );
+
+    // `omni-dev datadog --help` and `-h` show the notice and hide all removed subcommands.
+    for flag in ["--help", "-h"] {
+        let help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(["datadog", flag])
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .output()
+            .expect("failed to run binary");
+        assert!(help.status.success(), "{flag} failed");
+        let help_out = String::from_utf8_lossy(&help.stdout);
+        assert!(
+            help_out.contains("https://github.com/DataDog/pup"),
+            "{flag} stdout: {help_out}"
+        );
+        for removed in [
+            "auth",
+            "dashboard",
+            "downtime",
+            "events",
+            "hosts",
+            "logs",
+            "metrics",
+            "monitor",
+            "slo",
+        ] {
+            assert!(
+                !help_out
+                    .lines()
+                    .any(|l| l.trim_start().starts_with(removed)),
+                "removed subcommand `{removed}` should not be listed in {flag}:\n{help_out}"
+            );
+        }
+    }
+
+    // `omni-dev datadog help <removed>` also shows the full notice and link.
+    let sub_help = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+        .args(["datadog", "help", "monitor"])
+        .env("OMNI_DEV_LOG_DISABLE", "1")
+        .output()
+        .expect("failed to run binary");
+    assert!(sub_help.status.success());
+    let sub_help_out = String::from_utf8_lossy(&sub_help.stdout);
+    assert!(
+        sub_help_out.contains("https://github.com/DataDog/pup"),
+        "stdout: {sub_help_out}"
+    );
+
+    // Removed subcommands with any args/flags print the removed notice and exit non-zero.
+    for args in [
+        &["datadog", "auth", "status"][..],
+        &["datadog", "auth", "--help"][..],
+        &["datadog", "dashboard", "list", "--filter-shared"][..],
+        &["datadog", "downtime", "list", "--active-only"][..],
+        &["datadog", "events", "list", "--from", "1h"][..],
+        &["datadog", "hosts", "list", "--filter", "env:prod"][..],
+        &["datadog", "logs", "search", "--filter", "status:error"][..],
+        &[
+            "datadog",
+            "metrics",
+            "query",
+            "--query",
+            "avg:system.cpu.user{*}",
+            "--from",
+            "1h",
+        ][..],
+        &["datadog", "metrics", "catalog", "list"][..],
+        &["datadog", "monitor", "list", "--tags", "env:prod"][..],
+        &[
+            "datadog",
+            "monitor",
+            "--profile",
+            "nonexistent-profile",
+            "list",
+        ][..],
+        &[
+            "--profile",
+            "nonexistent-profile",
+            "datadog",
+            "monitor",
+            "list",
+        ][..],
+        &["datadog", "monitor", "--profile"][..],
+        &["datadog", "monitor", "--help"][..],
+        &["datadog", "slo", "list", "--tags", "team:platform"][..],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+            .args(args)
+            .env("OMNI_DEV_LOG_DISABLE", "1")
+            .env("OMNI_DEV_PROFILE", "nonexistent-profile")
+            .output()
+            .expect("failed to run binary");
+        assert!(!output.status.success(), "{args:?} must exit non-zero");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Datadog functionality has been removed from omni-dev."),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains("https://github.com/DataDog/pup"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
