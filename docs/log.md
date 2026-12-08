@@ -472,7 +472,7 @@ No secret material is ever written, under any code path:
 
 The guarantees above keep *secret material* out of the log; they do not make
 prompt **content** secret. AI prompts carry whatever you asked about — repo
-diffs, commit messages, JIRA/Confluence data — and that content surfaces on
+diffs, commit messages, PR descriptions — and that content surfaces on
 three paths:
 
 - `OMNI_DEV_LOG_BODIES=1` records AI request/response bodies, which **are** the

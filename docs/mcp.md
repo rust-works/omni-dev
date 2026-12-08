@@ -113,10 +113,9 @@ It can also be combined with an MCP client `env` block — e.g. setting
 ## Tool catalog
 
 All tools serialise responses as YAML to match the CLI's `-o yaml` output.
-Read tools accept an optional `output_file` parameter, and write tools accept
-a `*_path` alternative to their inline body (see [Cross-cutting
-parameters](#cross-cutting-parameters)). Destructive tools require an
-explicit `confirm: true`.
+Where a tool accepts a large text body, a `*_path` sibling lets the caller read
+it from disk instead of inline (see [Cross-cutting
+parameters](#cross-cutting-parameters)).
 
 Every tool's `description` and parameter doc comments follow the checklist in
 [STYLE-0029](STYLE_GUIDE.md#style-0029-mcp-tool--parameter-description-checklist):

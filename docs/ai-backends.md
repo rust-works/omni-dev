@@ -1,6 +1,6 @@
 # AI Backends
 
-omni-dev's AI features — `twiddle`, PR creation, JIRA/Confluence drafting,
+omni-dev's AI features — `twiddle`, `check`, PR creation,
 `ai chat` — call out to a large language model through a pluggable
 **backend**. Five backends are supported and selected at runtime by environment
 variables or a CLI flag.
@@ -528,7 +528,7 @@ sandbox flags still apply unless you also enable
 [MCP access](#escape-hatch-mcp-access).
 
 **Be aware:** the prompt sent to the nested session is built from untrusted
-content — diffs, commit messages, JIRA/Confluence text. With tools enabled, a
+content — diffs, commit messages, PR descriptions. With tools enabled, a
 prompt-injection payload hidden in that content can drive tool calls against
 your filesystem and shell ([#1144](https://github.com/rust-works/omni-dev/issues/1144)).
 To limit the blast radius, enabling this hatch also scrubs well-known secret

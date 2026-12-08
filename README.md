@@ -376,7 +376,7 @@ secret is ever written** (auth headers are redacted, bodies opt-in). See
 omni-dev log
 
 # Filter by service and status class, or a query expression; follow live
-omni-dev log --service jira --status 5xx
+omni-dev log --service datadog --status 5xx
 omni-dev log --query 'method:POST AND status:4xx' --follow
 
 # Full records as JSON (byte-identical to the on-disk lines)
