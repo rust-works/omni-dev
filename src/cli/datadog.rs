@@ -126,16 +126,14 @@ mod tests {
         Cli::try_parse_from(argv).unwrap()
     }
 
-    #[test]
-    fn bare_datadog_prints_removed_notice_and_succeeds() {
+    #[tokio::test]
+    async fn bare_datadog_prints_removed_notice_and_succeeds() {
         let cli = parse(&["datadog"]);
-        match cli.command {
-            Commands::Datadog(cmd) => {
-                assert!(cmd.command.is_none());
-                cmd.execute().unwrap();
-            }
-            _ => panic!("expected Commands::Datadog"),
-        }
+        assert!(matches!(
+            cli.command,
+            Commands::Datadog(DatadogCommand { command: None })
+        ));
+        cli.execute().await.unwrap();
     }
 
     #[test]
@@ -164,7 +162,7 @@ mod tests {
         ] {
             let hidden = sub
                 .find_subcommand_mut(removed)
-                .unwrap_or_else(|| panic!("hidden stub `{removed}` must be registered"));
+                .expect("hidden stub must be registered");
             assert!(hidden.is_hide_set(), "`{removed}` must be hidden from help");
             let hidden_help = hidden.render_long_help().to_string();
             assert!(
@@ -174,8 +172,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_removed_subcommand_invocation_fails_with_removed_notice() {
+    #[tokio::test]
+    async fn every_removed_subcommand_invocation_fails_with_removed_notice() {
         for args in [
             &["datadog", "auth"][..],
             &["datadog", "auth", "status"][..],
@@ -243,10 +241,8 @@ mod tests {
             &["datadog", "slo", "get", "abc123"][..],
         ] {
             let cli = parse(args);
-            let err = match cli.command {
-                Commands::Datadog(cmd) => cmd.execute().unwrap_err(),
-                _ => panic!("expected Commands::Datadog for {args:?}"),
-            };
+            assert!(matches!(cli.command, Commands::Datadog(_)), "{args:?}");
+            let err = cli.execute().await.unwrap_err();
             let msg = err.to_string();
             assert_eq!(msg, REMOVED_NOTICE, "unexpected error for {args:?}: {msg}");
         }
