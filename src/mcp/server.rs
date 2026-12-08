@@ -37,7 +37,6 @@ impl OmniDevServer {
             + Self::ai_tool_router()
             + Self::jev_tool_router()
             + Self::config_tool_router()
-            + Self::datadog_tool_router()
             + Self::log_tool_router()
             + Self::transcript_tool_router()
             + Self::browser_tool_router();
@@ -106,9 +105,10 @@ impl ServerHandler for OmniDevServer {
         .with_protocol_version(ProtocolVersion::V_2024_11_05)
         .with_instructions(
             "omni-dev MCP server. Provides tools for git analysis, commit \
-             improvement, AI chat, Datadog, Snowflake, browser bridge, \
-             transcripts, and request logs. Jira and Confluence tools moved \
-             to jiraiya-mcp (https://github.com/rust-works/jiraiya).",
+             improvement, AI chat, Snowflake, browser bridge, transcripts, and \
+             request logs. Jira and Confluence tools moved to jiraiya-mcp \
+             (https://github.com/rust-works/jiraiya); Datadog functionality \
+             was removed in favour of pup (https://github.com/DataDog/pup).",
         )
     }
 
@@ -229,23 +229,42 @@ mod tests {
             from_new.tool_router.list_all().len(),
         );
         assert!(from_default.tool_router.has_route("git_view_commits"));
-        assert!(from_default.tool_router.has_route("datadog_auth_status"));
+        assert!(from_default.tool_router.has_route("log_search"));
     }
 
+    /// All 14 Datadog tools were removed in favour of `pup` (#2300). None may
+    /// remain registered on `omni-dev-mcp`.
     #[test]
-    fn tool_router_registers_all_datadog_tools() {
+    fn tool_router_no_longer_registers_datadog_tools() {
         let server = OmniDevServer::new();
-        for name in [
+        let tools = server.tool_router.list_all();
+        for tool in &tools {
+            let name = tool.name.as_ref();
+            assert!(
+                !name.starts_with("datadog_"),
+                "unexpected Datadog tool registered: {name}"
+            );
+        }
+        for removed in [
             "datadog_auth_status",
             "datadog_metrics_query",
+            "datadog_metrics_catalog_list",
             "datadog_monitor_list",
             "datadog_monitor_get",
             "datadog_monitor_search",
             "datadog_dashboard_list",
             "datadog_dashboard_get",
             "datadog_logs_search",
+            "datadog_events_list",
+            "datadog_slo_list",
+            "datadog_slo_get",
+            "datadog_hosts_list",
+            "datadog_downtime_list",
         ] {
-            assert!(server.tool_router.has_route(name), "missing route: {name}");
+            assert!(
+                !server.tool_router.has_route(removed),
+                "unexpected route: {removed}"
+            );
         }
     }
 

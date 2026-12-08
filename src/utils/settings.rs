@@ -9,7 +9,7 @@
 //! production paths that mutate the settings file. Writes target the active
 //! profile's `env` when a profile is given, mirroring the read-side isolation
 //! of [`Settings::resolve_with`] (issue #1116). Because the `env` maps hold
-//! credentials (Atlassian, Datadog), every write is hardened: parent directory
+//! credentials, every write is hardened: parent directory
 //! `0700`, file `0600`, re-tightened on each write (issue #1128).
 
 use std::collections::{BTreeSet, HashMap};

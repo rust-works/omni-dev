@@ -1,20 +1,16 @@
 //! Shared HTTP helpers for the REST clients.
 //!
-//! [`retry_429`] is the literal-429-only driver behind the Atlassian and
-//! Datadog clients — a thin wrapper over [`retry_if`], the general driver
-//! that also lets a client retry its own overload signal (Jev's `529`, which
-//! Atlassian and Datadog never emit). Both rebuild the request per attempt,
-//! log every attempt, and on a retryable response wait per `Retry-After`,
-//! then `X-RateLimit-Reset`, then exponential backoff.
-//! Consolidating the previously per-verb loops also unified the
-//! `X-RateLimit-Reset` awareness that used to live only in Datadog (#1152).
+//! [`retry_if`] drives an HTTP request through a retry loop with a
+//! caller-supplied retryability predicate (for example Jev's `429`/`529`
+//! policy). It rebuilds the request per attempt, logs every attempt, and on a
+//! retryable response waits per `Retry-After` or exponential backoff.
 
 use std::time::{Duration, Instant};
 
 use reqwest::{Response, ResponseBuilderExt as _};
 
 /// Default timeout for just the connect phase (TCP + TLS handshake) of a
-/// REST client request (Atlassian, Datadog, Jev). Overridable via
+/// REST client request (e.g. Jev). Overridable via
 /// [`CONNECT_TIMEOUT_ENV_VAR`].
 ///
 /// Deliberately short and independent of [`DEFAULT_READ_TIMEOUT`]: a
@@ -24,7 +20,7 @@ use reqwest::{Response, ResponseBuilderExt as _};
 pub(crate) const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Default timeout for each individual read operation of a REST client
-/// response body (Atlassian, Datadog, Jev). Overridable via
+/// response body (e.g. Jev). Overridable via
 /// [`READ_TIMEOUT_ENV_VAR`].
 ///
 /// `reqwest`'s `read_timeout` resets on every successful read rather than
@@ -92,22 +88,9 @@ pub(crate) fn duration_from_secs(raw: Option<String>, default: Duration) -> Dura
 /// `MAX_RETRIES` + 1).
 const MAX_RETRIES: u32 = 3;
 
-/// Base (seconds) for exponential backoff when neither `Retry-After` nor
-/// `X-RateLimit-Reset` is present: `DEFAULT_RETRY_DELAY_SECS ^ (attempt + 1)`.
+/// Base (seconds) for exponential backoff when `Retry-After` is absent:
+/// `DEFAULT_RETRY_DELAY_SECS ^ (attempt + 1)`.
 const DEFAULT_RETRY_DELAY_SECS: u64 = 2;
-
-/// Drives an HTTP request through the shared literal-429 retry loop.
-///
-/// A thin [`retry_if`] wrapper retrying only `status == 429` — Atlassian and
-/// Datadog never emit anything else worth retrying, so this keeps their call
-/// sites unchanged.
-pub(crate) async fn retry_429<B, L>(build: B, log: L) -> reqwest::Result<Response>
-where
-    B: Fn() -> reqwest::RequestBuilder,
-    L: Fn(Instant, &reqwest::Result<Response>),
-{
-    retry_if(build, log, |status, _body| status == 429).await
-}
 
 /// Drives an HTTP request through a retry loop with a caller-supplied
 /// retryability predicate.
@@ -183,11 +166,10 @@ where
 /// Waits before retrying a retryable (429, or a caller-recognised
 /// equivalent) response.
 ///
-/// Consults, in order: `Retry-After`, then Datadog's `X-RateLimit-Reset`, then
-/// exponential backoff (`DEFAULT_RETRY_DELAY_SECS ^ (attempt + 1)`).
+/// Consults `Retry-After`, then falls back to exponential backoff
+/// (`DEFAULT_RETRY_DELAY_SECS ^ (attempt + 1)`).
 async fn wait_for_retry(headers: &reqwest::header::HeaderMap, status: u16, attempt: u32) {
     let delay = header_u64(headers, "Retry-After")
-        .or_else(|| header_u64(headers, "X-RateLimit-Reset"))
         .unwrap_or_else(|| DEFAULT_RETRY_DELAY_SECS.pow(attempt + 1));
     eprintln!("{}", retry_notice(status, delay, attempt));
     tokio::time::sleep(Duration::from_secs(delay)).await;
@@ -282,11 +264,12 @@ mod tests {
         let client = reqwest::Client::new();
         let url = format!("{}/x", server.uri());
         let calls = AtomicUsize::new(0);
-        let resp = retry_429(
+        let resp = retry_if(
             || client.get(&url),
             |_started, _result| {
                 calls.fetch_add(1, Ordering::SeqCst);
             },
+            |status, _body| status == 429,
         )
         .await
         .unwrap();
@@ -307,39 +290,17 @@ mod tests {
         let client = reqwest::Client::new();
         let url = format!("{}/x", server.uri());
         let calls = AtomicUsize::new(0);
-        let resp = retry_429(
+        let resp = retry_if(
             || client.get(&url),
             |_s, _r| {
                 calls.fetch_add(1, Ordering::SeqCst);
             },
+            |status, _body| status == 429,
         )
         .await
         .unwrap();
         assert_eq!(resp.status().as_u16(), 429);
         assert_eq!(calls.load(Ordering::SeqCst), (MAX_RETRIES + 1) as usize);
-    }
-
-    #[tokio::test]
-    async fn honours_x_ratelimit_reset() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/x"))
-            .respond_with(ResponseTemplate::new(429).append_header("X-RateLimit-Reset", "0"))
-            .up_to_n_times(1)
-            .with_priority(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/x"))
-            .respond_with(ResponseTemplate::new(200))
-            .with_priority(2)
-            .mount(&server)
-            .await;
-
-        let client = reqwest::Client::new();
-        let url = format!("{}/x", server.uri());
-        let resp = retry_429(|| client.get(&url), |_s, _r| {}).await.unwrap();
-        assert_eq!(resp.status().as_u16(), 200);
     }
 
     #[tokio::test]
@@ -354,7 +315,13 @@ mod tests {
 
         let client = reqwest::Client::new();
         let url = format!("{}/x", server.uri());
-        let resp = retry_429(|| client.get(&url), |_s, _r| {}).await.unwrap();
+        let resp = retry_if(
+            || client.get(&url),
+            |_s, _r| {},
+            |status, _body| status == 429,
+        )
+        .await
+        .unwrap();
         assert_eq!(resp.status().as_u16(), 500);
     }
 
@@ -367,11 +334,12 @@ mod tests {
             .unwrap();
         let url = "http://127.0.0.1:1/x".to_string();
         let calls = AtomicUsize::new(0);
-        let result = retry_429(
+        let result = retry_if(
             || client.get(&url),
             |_s, _r| {
                 calls.fetch_add(1, Ordering::SeqCst);
             },
+            |status, _body| status == 429,
         )
         .await;
         assert!(result.is_err());
@@ -469,6 +437,7 @@ mod tests {
             .and(path("/x"))
             .respond_with(
                 ResponseTemplate::new(429)
+                    .append_header("Retry-After", "0")
                     .append_header("X-RateLimit-Remaining", "0")
                     .set_body_string("too many requests"),
             )
@@ -477,7 +446,13 @@ mod tests {
 
         let client = reqwest::Client::new();
         let url = format!("{}/x", server.uri());
-        let resp = retry_429(|| client.get(&url), |_s, _r| {}).await.unwrap();
+        let resp = retry_if(
+            || client.get(&url),
+            |_s, _r| {},
+            |status, _body| status == 429,
+        )
+        .await
+        .unwrap();
         assert_eq!(resp.status().as_u16(), 429);
         assert_eq!(resp.headers().get("X-RateLimit-Remaining").unwrap(), "0");
         let body = resp.text().await.unwrap();
