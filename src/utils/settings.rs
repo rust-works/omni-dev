@@ -149,8 +149,12 @@ pub struct DaemonSettings {
 }
 
 /// A byte size in `settings.json`: a bare number, or a string with a unit
-/// (`"64mb"`). Both are accepted so a number where a string was expected does not
-/// fail the whole settings file.
+/// (`"64mb"`).
+///
+/// Any other JSON value (`-1`, `1.5`, `true`) lands in [`Other`](Self::Other)
+/// instead of failing the parse: a bad value for one daemon knob must not make
+/// the whole settings file unreadable, which would drop every profile and
+/// credential for the daemon. The consumer warns and uses its default.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum ByteSizeSetting {
@@ -158,6 +162,8 @@ pub enum ByteSizeSetting {
     Bytes(u64),
     /// A size with an optional unit, parsed by the request log's size parser.
     Text(String),
+    /// Any other JSON value; not a size.
+    Other(serde_json::Value),
 }
 
 /// Settings loaded from $HOME/.omni-dev/settings.json.
@@ -974,6 +980,14 @@ mod tests {
             size(r#"{"daemon":{"log_max_size":"64mb"}}"#),
             Some(super::ByteSizeSetting::Text("64mb".to_string()))
         );
+        // A value that is no size must not fail the whole settings file.
+        for bad in ["-1", "1.5", "true", "[1]", "null"] {
+            let parsed = size(&format!(r#"{{"daemon":{{"log_max_size":{bad}}}}}"#));
+            assert!(
+                matches!(parsed, None | Some(super::ByteSizeSetting::Other(_))),
+                "{bad}: {parsed:?}"
+            );
+        }
     }
 
     #[test]
