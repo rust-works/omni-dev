@@ -126,6 +126,14 @@ pub async fn run_with_shutdown(
     let (listener, socket_activated) = acquire_listener(&opts.socket_path).await?;
     tracing::info!("daemon listening on {}", opts.socket_path.display());
 
+    // Bound the log the daemon's output is sunk to, whatever level it runs at
+    // (#2304). Acts only on a `daemon.log` this process is itself writing to, and
+    // stops with the daemon.
+    let log_cap = super::log_cap::spawn_configured(
+        paths::log_path_for_socket(&opts.socket_path),
+        shutdown.clone(),
+    );
+
     lifecycle::install_signal_handlers(shutdown.clone());
 
     // Connection handlers are tracked here rather than detached, so accepted
@@ -158,6 +166,9 @@ pub async fn run_with_shutdown(
 
     tracing::info!("daemon shutting down; draining services");
     registry.shutdown_all().await;
+    if let Some(task) = log_cap {
+        task.abort();
+    }
     Ok(())
 }
 

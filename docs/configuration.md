@@ -1213,6 +1213,12 @@ systemd launches that do not inherit a shell's environment. Restart the daemon
 after changing it (`omni-dev daemon restart`). Other CLI commands retain
 `RUST_LOG` → `warn` and do not use `daemon.log_level`.
 
+`daemon.log_max_size` caps the `daemon.log` file the launchd and detached-spawn
+daemon writes to (a byte count or a string such as `"64mb"`; default 64 MiB,
+`0` for no cap). Past it, the daemon keeps the log's tail in `daemon.log.1` and
+truncates the file; see [Logs](browser-bridge.md#logs). An unparseable value warns
+and uses the default.
+
 `mcp.log_level` configures the separate MCP server (valid `RUST_LOG` takes
 precedence there too); it does not control the daemon or hook subprocesses.
 See [session troubleshooting](sessions-service.md#troubleshooting) for targeted

@@ -178,6 +178,83 @@ async fn daemon_run_shuts_down_gracefully_on_sighup() {
     assert!(!socket.exists(), "socket was not unlinked on shutdown");
 }
 
+/// A daemon whose output is sunk to a `daemon.log` already over its cap trims it
+/// at startup and keeps going (#2304): the file shrinks, the tail lands in
+/// `daemon.log.1`, and the daemon's own later lines append to the emptied file.
+///
+/// Stdio is an append-mode handle on the file, the way launchd and the detached
+/// spawn hand it over; `HOME` is a throwaway one so the cap comes from a
+/// `settings.json` of the test's own.
+#[cfg(unix)]
+#[tokio::test]
+async fn daemon_caps_its_own_oversized_log_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".omni-dev")).unwrap();
+    std::fs::write(
+        home.join(".omni-dev/settings.json"),
+        r#"{"daemon":{"log_max_size":"32kb"}}"#,
+    )
+    .unwrap();
+
+    let socket = dir.path().join("d.sock");
+    let log = dir.path().join("daemon.log");
+    let mut seed = String::new();
+    for n in 0..20_000 {
+        use std::fmt::Write as _;
+        writeln!(seed, "old line {n:06}").unwrap();
+    }
+    assert!(seed.len() > 300_000);
+    std::fs::write(&log, &seed).unwrap();
+    let sink = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omni-dev"))
+        .args(["daemon", "run", "--no-menu", "--bridge-control-port", "0"])
+        .args(["--bridge-ws-port", "0", "--socket"])
+        .arg(&socket)
+        .env("HOME", &home)
+        .env("OMNI_DEV_LOG_FILE", dir.path().join("log.jsonl"))
+        .stdout(sink.try_clone().unwrap())
+        .stderr(sink)
+        .spawn()
+        .expect("failed to spawn `omni-dev daemon run`");
+
+    let rotated = dir.path().join("daemon.log.1");
+    let trimmed = wait_for(|| {
+        rotated.is_file()
+            && std::fs::read_to_string(&log).is_ok_and(|text| text.contains("size cap"))
+    })
+    .await;
+    let client = DaemonClient::new(&socket);
+    let shutdown = client.shutdown().await;
+    let exited = wait_for(|| matches!(child.try_wait(), Ok(Some(_)))).await;
+    if !exited {
+        let _ = child.kill();
+    }
+    assert!(trimmed, "daemon.log was not capped");
+    shutdown.expect("shutdown request failed");
+    assert!(exited, "daemon did not exit after shutdown");
+
+    // The log holds only what the daemon wrote after the trim, far under the seed.
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(!text.contains("old line"), "seed survived the trim");
+    assert!((text.len() as u64) < 32 * 1024, "{}", text.len());
+    // The rotated file holds the newest of the old lines, whole, at most half the cap.
+    let kept = std::fs::read_to_string(&rotated).unwrap();
+    assert!(kept.contains("old line 019999\n"), "newest seed line lost");
+    assert!(!kept.contains("old line 000000"), "oldest seed line kept");
+    assert!(
+        kept.starts_with("old line "),
+        "does not start at a whole line"
+    );
+    assert!(kept.len() as u64 <= 16 * 1024, "{}", kept.len());
+    assert_eq!(
+        std::fs::metadata(&rotated).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
 /// `daemon start` off macOS must leave a daemon that has fully left the
 /// launcher's session (#1112): its own session id, and stdout/stderr appended
 /// to a `0600` `daemon.log` beside the socket. Linux-only because `start` on

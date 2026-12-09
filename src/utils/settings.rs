@@ -138,6 +138,26 @@ pub struct DaemonSettings {
     /// A valid `RUST_LOG` overrides this; the built-in fallback is `"info"`.
     #[serde(default)]
     pub log_level: Option<String>,
+
+    /// Size cap on `daemon.log`, the file the launchd and detached-spawn daemon
+    /// writes its output to: a byte count or a string such as `"64mb"` (`kb`,
+    /// `mb`, `gb`; binary units). Over it, the daemon keeps the log's tail in
+    /// `daemon.log.1` and truncates the file (#2304). Falls back to 64 MiB; `0`
+    /// removes the cap.
+    #[serde(default)]
+    pub log_max_size: Option<ByteSizeSetting>,
+}
+
+/// A byte size in `settings.json`: a bare number, or a string with a unit
+/// (`"64mb"`). Both are accepted so a number where a string was expected does not
+/// fail the whole settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ByteSizeSetting {
+    /// A count of bytes.
+    Bytes(u64),
+    /// A size with an optional unit, parsed by the request log's size parser.
+    Text(String),
 }
 
 /// Settings loaded from $HOME/.omni-dev/settings.json.
@@ -937,6 +957,25 @@ where
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    #[test]
+    fn daemon_log_max_size_accepts_a_number_or_a_string() {
+        let size = |json: &str| {
+            serde_json::from_str::<super::Settings>(json)
+                .unwrap()
+                .daemon
+                .log_max_size
+        };
+        assert_eq!(size("{}"), None);
+        assert_eq!(
+            size(r#"{"daemon":{"log_max_size":1048576}}"#),
+            Some(super::ByteSizeSetting::Bytes(1_048_576))
+        );
+        assert_eq!(
+            size(r#"{"daemon":{"log_max_size":"64mb"}}"#),
+            Some(super::ByteSizeSetting::Text("64mb".to_string()))
+        );
+    }
+
     #[test]
     fn daemon_settings_are_optional_and_accept_directives() {
         for json in ["{}", r#"{"daemon":{}}"#] {
