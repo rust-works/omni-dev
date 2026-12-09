@@ -28,10 +28,12 @@
 //! `copytruncate` trade-off, accepted for a diagnostic log.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
@@ -63,6 +65,13 @@ pub fn max_bytes_from(setting: Option<&ByteSizeSetting>) -> u64 {
     match setting {
         None => DEFAULT_MAX_BYTES,
         Some(ByteSizeSetting::Bytes(bytes)) => *bytes,
+        Some(ByteSizeSetting::Other(value)) => {
+            tracing::warn!(
+                "ignoring daemon.log_max_size {value}: expected a number of bytes or a \
+                 string such as \"64mb\"; using {DEFAULT_MAX_BYTES} bytes"
+            );
+            DEFAULT_MAX_BYTES
+        }
         Some(ByteSizeSetting::Text(text)) => {
             crate::request_log::parse_size(text).unwrap_or_else(|error| {
                 tracing::warn!(
@@ -126,7 +135,9 @@ pub fn check(log: &Path, max: u64, stdio: &[BorrowedFd<'_>]) -> io::Result<Outco
     }
     let mut ours = None;
     for &fd in stdio {
-        if same_file(fd, &meta)? {
+        // A descriptor that cannot be stat-ed (closed, invalid) is not the log;
+        // the other one may be.
+        if same_file(fd, &meta).unwrap_or(false) {
             ours = Some(fd);
             break;
         }
@@ -155,6 +166,30 @@ fn is_append(fd: BorrowedFd<'_>) -> bool {
     })
 }
 
+/// Where to start copying the tail of a `len`-byte log: `start` if that is the
+/// beginning of a line, else the beginning of the next one, so `.1` opens on a
+/// whole line. When no line starts inside the tail (it is one huge line) the cut
+/// is kept at `start` rather than emptying the copy. Reads at most the tail, and
+/// allocates nothing for however long the partial line is.
+fn tail_offset(source: &mut File, len: u64, start: u64) -> io::Result<u64> {
+    if start == 0 {
+        return Ok(0);
+    }
+    source.seek(SeekFrom::Start(start - 1))?;
+    let mut reader = BufReader::new(source);
+    let mut previous = [0_u8; 1];
+    reader.read_exact(&mut previous)?;
+    if previous[0] == b'\n' {
+        return Ok(start);
+    }
+    let skipped = reader.skip_until(b'\n')? as u64;
+    Ok(if start + skipped >= len {
+        start
+    } else {
+        start + skipped
+    })
+}
+
 /// Copies at most the last `keep` bytes of `log` (which is `len` long), starting
 /// at a whole line, to [`rotated_path`] — written beside it and renamed over, so
 /// a reader never sees a half-written `.1`.
@@ -165,13 +200,8 @@ fn copy_tail(log: &Path, len: u64, keep: u64) -> io::Result<()> {
     let staging = PathBuf::from(staging);
 
     let mut source = File::open(log)?;
-    let start = len.saturating_sub(keep);
-    source.seek(SeekFrom::Start(start))?;
-    let mut reader = BufReader::new(source);
-    if start > 0 {
-        // Landed mid-line, most likely: drop the partial line.
-        reader.read_until(b'\n', &mut Vec::new())?;
-    }
+    let offset = tail_offset(&mut source, len, len.saturating_sub(keep))?;
+    source.seek(SeekFrom::Start(offset))?;
     let result = (|| {
         let mut out = OpenOptions::new()
             .write(true)
@@ -179,7 +209,7 @@ fn copy_tail(log: &Path, len: u64, keep: u64) -> io::Result<()> {
             .truncate(true)
             .mode(0o600)
             .open(&staging)?;
-        io::copy(&mut reader, &mut out)?;
+        io::copy(&mut source, &mut out)?;
         std::fs::rename(&staging, &rotated)
     })();
     if result.is_err() {
@@ -209,14 +239,16 @@ pub fn spawn(
     if max == 0 {
         return None;
     }
+    // Said once, not every tick: the warning goes into the very file that is too big.
+    let warned = Arc::new(AtomicBool::new(false));
     Some(tokio::spawn(run(CHECK_INTERVAL, shutdown, move || {
-        trim_once(&log, max);
+        trim_once(&log, max, &warned);
     })))
 }
 
 /// One production check against this process's own stderr and stdout, logging what
 /// it did. Blocking: file I/O.
-fn trim_once(log: &Path, max: u64) {
+fn trim_once(log: &Path, max: u64, warned: &AtomicBool) {
     let stderr = std::io::stderr();
     let stdout = std::io::stdout();
     match check(log, max, &[stderr.as_fd(), stdout.as_fd()]) {
@@ -226,13 +258,21 @@ fn trim_once(log: &Path, max: u64) {
             rotated = %rotated_path(log).display(),
             "daemon.log was over its size cap; kept its tail and truncated it"
         ),
-        Ok(Outcome::NotAppend) => tracing::warn!(
-            "{} is over its size cap but the daemon's output is not an append-mode \
-             descriptor, so it was not truncated",
-            log.display()
-        ),
+        Ok(Outcome::NotAppend) => {
+            if !warned.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    "{} is over its size cap but the daemon's output is not an append-mode \
+                     descriptor, so it was not truncated",
+                    log.display()
+                );
+            }
+        }
         Ok(Outcome::Absent | Outcome::Within | Outcome::NotOurs) => {}
-        Err(error) => tracing::warn!("could not cap {}: {error}", log.display()),
+        Err(error) => {
+            if !warned.swap(true, Ordering::Relaxed) {
+                tracing::warn!("could not cap {}: {error}", log.display());
+            }
+        }
     }
 }
 
@@ -259,6 +299,7 @@ where
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -336,6 +377,41 @@ mod tests {
         handle.write_all(b"after\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "after\n");
         assert!(!dir.path().join("daemon.log.1.tmp").exists());
+    }
+
+    #[test]
+    fn a_tail_that_is_one_huge_line_is_kept_not_emptied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.log");
+        let mut handle = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        handle.write_all(b"first\n").unwrap();
+        handle.write_all(&vec![b'x'; 5000]).unwrap();
+        check(&path, 1000, &[handle.as_fd()]).unwrap();
+        let kept = std::fs::read(rotated_path(&path)).unwrap();
+        assert_eq!(kept.len(), 500, "the tail of the long line is kept");
+        assert!(kept.iter().all(|&b| b == b'x'));
+    }
+
+    #[test]
+    fn a_cut_that_lands_on_a_line_start_loses_no_line() {
+        let dir = tempfile::tempdir().unwrap();
+        // 100 lines of exactly 10 bytes; a cap of 200 keeps the last 100 bytes,
+        // which is exactly ten whole lines.
+        let path = dir.path().join("daemon.log");
+        let mut body = String::new();
+        for n in 0..100 {
+            writeln!(body, "line {n:04}").unwrap();
+        }
+        std::fs::write(&path, body).unwrap();
+        let handle = OpenOptions::new().append(true).open(&path).unwrap();
+        check(&path, 200, &[handle.as_fd()]).unwrap();
+        let kept = std::fs::read_to_string(rotated_path(&path)).unwrap();
+        assert_eq!(kept.lines().count(), 10, "{kept}");
+        assert!(kept.starts_with("line 0090\n"), "{kept}");
     }
 
     #[test]
@@ -426,6 +502,11 @@ mod tests {
                 max_bytes_from(Some(&ByteSizeSetting::Text("lots".into()))),
                 DEFAULT_MAX_BYTES
             );
+        });
+        assert!(logs.contains("daemon.log_max_size"), "{logs}");
+        let logs = crate::test_support::capture_at(tracing::Level::WARN, || {
+            let other = ByteSizeSetting::Other(serde_json::json!(-1));
+            assert_eq!(max_bytes_from(Some(&other)), DEFAULT_MAX_BYTES);
         });
         assert!(logs.contains("daemon.log_max_size"), "{logs}");
     }

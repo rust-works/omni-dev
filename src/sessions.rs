@@ -1082,12 +1082,17 @@ pub struct SessionsRegistry {
 }
 
 /// What a logged attribution miss was about: the same session at the same `cwd`
-/// against the same number of candidate windows is one miss, however often it is
-/// read; a different `cwd` or a window appearing or vanishing is news (#2304).
+/// against the same candidate windows is one miss, however often it is read; a
+/// different `cwd`, or a window appearing, vanishing or changing folders, is news
+/// (#2304).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AttributionMiss {
     cwd: Option<PathBuf>,
+    /// How many windows were candidates, for the log line.
     window_count: usize,
+    /// A digest of the candidate windows' keys and folders, so a window replaced by
+    /// another (the count unchanged) or one whose folders changed is news too.
+    windows_digest: u64,
 }
 
 impl SessionsRegistry {
@@ -1195,6 +1200,7 @@ impl SessionsRegistry {
                 sessions.iter().map(|s| s.session_id.as_str()).collect();
             reported.retain(|id, _| live.contains(id.as_str()));
             let mut fresh = Vec::new();
+            let windows_digest = windows_digest(windows);
             for session in sessions {
                 if matches!(session.source, Source::VsCode { .. }) {
                     reported.remove(&session.session_id);
@@ -1203,6 +1209,7 @@ impl SessionsRegistry {
                 let miss = AttributionMiss {
                     cwd: session.cwd.clone(),
                     window_count: windows.len(),
+                    windows_digest,
                 };
                 if reported.get(&session.session_id) != Some(&miss) {
                     reported.insert(session.session_id.clone(), miss.clone());
@@ -1834,6 +1841,24 @@ fn fill<T: PartialEq>(slot: &mut Option<T>, incoming: Option<T>) -> bool {
     }
 }
 
+/// A digest of the candidate windows' keys and folders, order-independent, for
+/// [`AttributionMiss`]. Not persisted or compared across processes, so the
+/// hasher's lack of a stability guarantee does not matter.
+fn windows_digest(windows: &[WindowEntry]) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut keyed: Vec<(&str, &[PathBuf])> = windows
+        .iter()
+        .map(|w| (w.report.key.as_str(), w.report.folders.as_slice()))
+        .collect();
+    keyed.sort_unstable();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for window in &keyed {
+        window.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// Resolves a session's [`Source`] by joining its `cwd` against the live
 /// window-embedding reports.
 ///
@@ -2143,6 +2168,11 @@ mod tests {
 
         // A window that still does not match is news: the candidates changed.
         registry.report_window(window_report("w1", "/elsewhere", true));
+        assert_eq!(misses(&registry), 1);
+        assert_eq!(misses(&registry), 0);
+
+        // So is that window changing folders with the count unchanged.
+        registry.report_window(window_report("w1", "/elsewhere/two", true));
         assert_eq!(misses(&registry), 1);
         assert_eq!(misses(&registry), 0);
 

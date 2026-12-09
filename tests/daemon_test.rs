@@ -214,6 +214,8 @@ async fn daemon_caps_its_own_oversized_log_file() {
         .args(["--bridge-ws-port", "0", "--socket"])
         .arg(&socket)
         .env("HOME", &home)
+        // The test waits for an `info` line, whatever the runner exports.
+        .env("RUST_LOG", "info")
         .env("OMNI_DEV_LOG_FILE", dir.path().join("log.jsonl"))
         .stdout(sink.try_clone().unwrap())
         .stderr(sink)

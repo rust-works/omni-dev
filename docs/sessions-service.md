@@ -1249,8 +1249,8 @@ rejections are warnings visible at the default `info` level.
 
 Registry `session_observed` records include identity, agent/PID/event,
 old/new states, an outcome, reap count, and the actual `bumped` decision.
-`heartbeat_only` (logged at `trace`, since keep-alives repeat) refreshes liveness without triggering a change notification;
-`replaced_pid_ignored` explains a late event from the process an in-place resume
+`heartbeat_only` (logged at `trace`, since keep-alives repeat) refreshes
+liveness without triggering a change notification; `replaced_pid_ignored` explains a late event from the process an in-place resume
 replaced. `ended_passive_ignored` prevents passive sightings reviving ended
 sessions. `session_end` distinguishes unknown, already ended, ignored, and
 newly ended sessions. Window reports and unregisters expose their bump decision.
