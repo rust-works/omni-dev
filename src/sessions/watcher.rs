@@ -337,7 +337,8 @@ mod tests {
             return;
         }
         let mut state = ScanState::new();
-        let logs = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+        // An unchanged skipped name is an idle scan, so the summary is `trace` (#2304).
+        let logs = crate::test_support::capture_at(tracing::Level::TRACE, || {
             assert!(scan(dir.path(), &mut state, SystemTime::now()).is_empty());
         });
         assert!(logs.contains("invalid_names=1"), "{logs}");
