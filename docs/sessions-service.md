@@ -1223,6 +1223,22 @@ See [configuration](configuration.md#daemon-and-mcp-tracing-settings) for
 precedence and fallback behavior. `RUST_LOG` in the daemon process overrides
 the settings filter; shell exports are not inherited by socket activation.
 
+**Turn debug logging off again when you are done.** `daemon.log_level` persists
+in `settings.json` and the daemon reads it at every start, so the filter above
+keeps running long after the investigation: with dozens of windows and sessions
+it is on the order of hundreds of megabytes a day. Restore the value you had
+before (usually: remove `log_level`, or set it back to `info`), then
+`omni-dev daemon restart`. As a backstop the daemon caps `daemon.log` whatever
+the level (see [Logs](browser-bridge.md#logs)), but a cap only bounds the
+damage; it does not make a day of debug output useful.
+
+Repeated diagnostics are logged when they *change*, so an idle daemon is quiet
+at `debug`: a session's `session_attribution_miss` is logged once per `cwd` and
+live-window count, not on every read; `session_window_reported` is `debug` only
+when a report changed something; and a `heartbeat_only` `session_observed` or a
+`session_transcript_scan` that found nothing new is `trace`. Use
+`omni_dev::sessions=trace` to see every one.
+
 Use `omni_dev::daemon::server=trace` to see each subscription sample's
 `change_notification` or `periodic_tick` trigger and `pushed` versus
 `suppressed_identical` result. Initial snapshots and terminal counts are
@@ -1233,7 +1249,7 @@ rejections are warnings visible at the default `info` level.
 
 Registry `session_observed` records include identity, agent/PID/event,
 old/new states, an outcome, reap count, and the actual `bumped` decision.
-`heartbeat_only` refreshes liveness without triggering a change notification;
+`heartbeat_only` (logged at `trace`, since keep-alives repeat) refreshes liveness without triggering a change notification;
 `replaced_pid_ignored` explains a late event from the process an in-place resume
 replaced. `ended_passive_ignored` prevents passive sightings reviving ended
 sessions. `session_end` distinguishes unknown, already ended, ignored, and
@@ -1243,7 +1259,8 @@ Positive TTL reap counts and capacity evictions explain disappearing entries.
 At trace level, individual reaps identify `session_ttl`, `ended_ttl`, or
 `window_ttl`; `session_process_ended` identifies PID-based cleanup. Busy
 stream-wrapper sessions keep alive, while idle ones can age out. A
-`session_attribution_miss` reports cwd and the live-window count; trace-level
+`session_attribution_miss` reports cwd and the live-window count, once per
+change rather than on every read; trace-level
 candidate folders help reveal lexical mismatches such as `/tmp` versus
 `/private/tmp`. Matching still uses the existing folder specificity,
 registration time, and key ordering, without canonicalization.

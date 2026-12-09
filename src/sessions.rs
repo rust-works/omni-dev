@@ -1073,6 +1073,21 @@ pub struct SessionsRegistry {
     changes: watch::Sender<u64>,
     /// How events have reached the registry (#2136).
     delivery: DeliveryCounters,
+    /// The sessions whose attribution miss has already been logged, so
+    /// [`list`](Self::list) reports a miss when it *changes* rather than on every
+    /// read (#2304). Behind its own mutex, taken after the sessions and windows
+    /// locks are released, never nested with them; pruned to the live sessions on
+    /// each read, so it is bounded by [`MAX_SESSIONS`].
+    attribution_misses: Mutex<HashMap<String, AttributionMiss>>,
+}
+
+/// What a logged attribution miss was about: the same session at the same `cwd`
+/// against the same number of candidate windows is one miss, however often it is
+/// read; a different `cwd` or a window appearing or vanishing is news (#2304).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AttributionMiss {
+    cwd: Option<PathBuf>,
+    window_count: usize,
 }
 
 impl SessionsRegistry {
@@ -1088,6 +1103,7 @@ impl SessionsRegistry {
             clock: AwakeClock::new(),
             changes: watch::channel(0).0,
             delivery: DeliveryCounters::default(),
+            attribution_misses: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1155,6 +1171,56 @@ impl SessionsRegistry {
     /// prior critical section must not wedge the whole registry).
     fn lock_sessions(&self) -> MutexGuard<'_, HashMap<String, SessionEntry>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Locks the logged-attribution-misses map, recovering from a poisoned mutex.
+    fn lock_attribution_misses(&self) -> MutexGuard<'_, HashMap<String, AttributionMiss>> {
+        self.attribution_misses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Logs the attribution misses among `sessions` that are new since the last
+    /// read: a session that fell to [`Source::Terminal`] for a `cwd`/window-count
+    /// pair not already reported. A session that matches a window is forgotten, so
+    /// a later miss logs again, and so is one that is gone (#2304).
+    ///
+    /// Without this, [`list`](Self::list) — the body of every subscription
+    /// snapshot, the `list` op, the tray menu and `status` — logged the same miss
+    /// for the same unchanged session on every read.
+    fn log_attribution_changes(&self, sessions: &[SessionEntry], windows: &[WindowEntry]) {
+        let fresh: Vec<AttributionMiss> = {
+            let mut reported = self.lock_attribution_misses();
+            let live: std::collections::HashSet<&str> =
+                sessions.iter().map(|s| s.session_id.as_str()).collect();
+            reported.retain(|id, _| live.contains(id.as_str()));
+            let mut fresh = Vec::new();
+            for session in sessions {
+                if matches!(session.source, Source::VsCode { .. }) {
+                    reported.remove(&session.session_id);
+                    continue;
+                }
+                let miss = AttributionMiss {
+                    cwd: session.cwd.clone(),
+                    window_count: windows.len(),
+                };
+                if reported.get(&session.session_id) != Some(&miss) {
+                    reported.insert(session.session_id.clone(), miss.clone());
+                    fresh.push(miss);
+                }
+            }
+            fresh
+        };
+        for miss in fresh {
+            if let Some(cwd) = &miss.cwd {
+                tracing::debug!(cwd = %cwd.display(), window_count = miss.window_count, "session_attribution_miss");
+                for window in windows {
+                    tracing::trace!(window_key = %window.report.key, folders = ?window.report.folders, "session_attribution_candidate");
+                }
+            } else {
+                tracing::trace!(outcome = "missing_cwd", "session_attribution_miss");
+            }
+        }
     }
 
     /// Locks the windows map, recovering from a poisoned mutex.
@@ -1371,8 +1437,16 @@ impl SessionsRegistry {
         if changed {
             self.bump();
         }
-        tracing::debug!(%session_id, ?agent, ?pid, ?agent_id, ?event, ?old_state, ?new_state, outcome,
-            ?origin, reaped, bumped = changed, "session_observed");
+        // A `heartbeat_only` sighting changes nothing: it is the keep-alive a wrapper,
+        // pi or the Codex lock probe repeats every few seconds per live session, so
+        // it is `trace` and everything that changed something stays `debug` (#2304).
+        if outcome == "heartbeat_only" {
+            tracing::trace!(%session_id, ?agent, ?pid, ?agent_id, ?event, ?old_state, ?new_state, outcome,
+                ?origin, reaped, bumped = changed, "session_observed");
+        } else {
+            tracing::debug!(%session_id, ?agent, ?pid, ?agent_id, ?event, ?old_state, ?new_state, outcome,
+                ?origin, reaped, bumped = changed, "session_observed");
+        }
     }
 
     /// Marks a session ended (`SessionEnd`), so `list` shows it as `ended` for a
@@ -1578,7 +1652,13 @@ impl SessionsRegistry {
         if changed {
             self.bump();
         }
-        tracing::debug!(%window_key, folder_count, outcome, reaped, bumped = changed, "session_window_reported");
+        // An unchanged refresh is the ~10 s heartbeat every open window sends: at
+        // `debug` it wrote a line per window per tick, forever (#2304).
+        if changed {
+            tracing::debug!(%window_key, folder_count, outcome, reaped, bumped = changed, "session_window_reported");
+        } else {
+            tracing::trace!(%window_key, folder_count, outcome, reaped, bumped = changed, "session_window_reported");
+        }
     }
 
     /// Drops a companion window-embedding report (the window closed). Returns
@@ -1667,6 +1747,7 @@ impl SessionsRegistry {
         for session in &mut sessions {
             session.source = resolve_source(session.cwd.as_deref(), &windows);
         }
+        self.log_attribution_changes(&sessions, &windows);
         sessions.sort_by(|a, b| {
             a.repo
                 .cmp(&b.repo)
@@ -1759,22 +1840,14 @@ fn fill<T: PartialEq>(slot: &mut Option<T>, incoming: Option<T>) -> bool {
 /// Among the windows whose folder is a prefix of `cwd`, [`pick_window`] chooses
 /// the winner. A session with no `cwd`, or no matching window, is
 /// [`Source::Terminal`].
+///
+/// Pure: a miss is reported by [`SessionsRegistry::log_attribution_changes`], once
+/// per change, not here on every read (#2304).
 fn resolve_source(cwd: Option<&Path>, windows: &[WindowEntry]) -> Source {
-    let Some(cwd) = cwd else {
-        tracing::trace!(outcome = "missing_cwd", "session_attribution_miss");
-        return Source::Terminal;
-    };
-    if let Some(window) = pick_window(cwd, windows) {
-        Source::VsCode {
+    cwd.and_then(|cwd| pick_window(cwd, windows))
+        .map_or(Source::Terminal, |window| Source::VsCode {
             window_key: window.key.clone(),
-        }
-    } else {
-        tracing::debug!(cwd = %cwd.display(), window_count = windows.len(), "session_attribution_miss");
-        for window in windows {
-            tracing::trace!(window_key = %window.report.key, folders = ?window.report.folders, "session_attribution_candidate");
-        }
-        Source::Terminal
-    }
+        })
 }
 
 /// Picks the window a session at `cwd` is attributed to, among the windows with
@@ -1929,7 +2002,7 @@ mod tests {
     #[test]
     fn registry_diagnostics_distinguish_transition_heartbeat_and_unknown_end() {
         let registry = SessionsRegistry::new();
-        let logs = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+        let logs = crate::test_support::capture_at(tracing::Level::TRACE, || {
             registry.observe(observe_request(
                 "diagnostics",
                 SessionEvent::UserPromptSubmit,
@@ -1953,13 +2026,22 @@ mod tests {
 
     #[test]
     fn attribution_misses_are_logged_with_each_candidate_window() {
-        let windows = vec![window_entry("w1", 20), window_entry("w2", 5)];
+        let registry = SessionsRegistry::new();
+        registry.report_window(window_report("w1", "/p1", true));
+        registry.report_window(window_report("w2", "/p2", true));
+        registry.observe(observe_request(
+            "terminal",
+            SessionEvent::UserPromptSubmit,
+            Some("/elsewhere/x"),
+        ));
+        registry.observe(observe_request(
+            "no-cwd",
+            SessionEvent::UserPromptSubmit,
+            None,
+        ));
         let logs = crate::test_support::capture_at(tracing::Level::TRACE, || {
-            assert_eq!(
-                resolve_source(Some(Path::new("/elsewhere/x")), &windows),
-                Source::Terminal
-            );
-            assert_eq!(resolve_source(None, &windows), Source::Terminal);
+            let sessions = registry.list();
+            assert!(sessions.iter().all(|s| s.source == Source::Terminal));
         });
         assert!(logs.contains("session_attribution_miss"), "{logs}");
         assert!(logs.contains("missing_cwd"), "{logs}");
@@ -1972,6 +2054,162 @@ mod tests {
             logs.contains("window_key=w1") && logs.contains("window_key=w2"),
             "{logs}"
         );
+    }
+
+    #[test]
+    fn resolve_source_is_pure_and_logs_nothing() {
+        let windows = vec![window_entry("w1", 20)];
+        let logs = crate::test_support::capture_at(tracing::Level::TRACE, || {
+            assert_eq!(
+                resolve_source(Some(Path::new("/elsewhere/x")), &windows),
+                Source::Terminal
+            );
+            assert_eq!(resolve_source(None, &windows), Source::Terminal);
+            assert_eq!(
+                resolve_source(Some(Path::new("/p/x")), &windows),
+                vscode("w1")
+            );
+        });
+        assert!(logs.is_empty(), "{logs}");
+    }
+
+    /// An idle daemon — sessions and windows that no longer change — must not write
+    /// the same diagnostic for every read or heartbeat (#2304). Counts the lines
+    /// one steady-state round writes at `debug`: 10 terminal sessions, 5 windows,
+    /// every reader the daemon has re-reading the list and every window refreshing.
+    #[test]
+    fn an_idle_registry_logs_nothing_at_debug_once_it_has_settled() {
+        let registry = SessionsRegistry::new();
+        for n in 0..5 {
+            registry.report_window(window_report(&format!("w{n}"), &format!("/win{n}"), true));
+        }
+        for n in 0..10 {
+            registry.observe(observe_request(
+                &format!("terminal-{n}"),
+                SessionEvent::UserPromptSubmit,
+                Some(&format!("/plain/terminal/{n}")),
+            ));
+        }
+        registry.observe(observe_request(
+            "in-window",
+            SessionEvent::UserPromptSubmit,
+            Some("/win0/src"),
+        ));
+        // The first read reports each miss once.
+        let first = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+            registry.list();
+        });
+        assert_eq!(
+            first.matches("session_attribution_miss").count(),
+            10,
+            "{first}"
+        );
+
+        let idle = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+            for _ in 0..20 {
+                registry.list();
+                for n in 0..5 {
+                    registry.report_window(window_report(
+                        &format!("w{n}"),
+                        &format!("/win{n}"),
+                        true,
+                    ));
+                }
+            }
+        });
+        assert!(
+            !idle.contains("session_attribution_miss") && !idle.contains("session_window_reported"),
+            "{idle}"
+        );
+    }
+
+    #[test]
+    fn an_attribution_miss_is_logged_again_when_it_changes() {
+        let registry = SessionsRegistry::new();
+        registry.observe(observe_request(
+            "s",
+            SessionEvent::UserPromptSubmit,
+            Some("/plain"),
+        ));
+        let misses = |registry: &SessionsRegistry| {
+            crate::test_support::capture_at(tracing::Level::DEBUG, || {
+                registry.list();
+            })
+            .matches("session_attribution_miss")
+            .count()
+        };
+        assert_eq!(misses(&registry), 1);
+        assert_eq!(misses(&registry), 0, "same miss, read again");
+
+        // A window that still does not match is news: the candidates changed.
+        registry.report_window(window_report("w1", "/elsewhere", true));
+        assert_eq!(misses(&registry), 1);
+        assert_eq!(misses(&registry), 0);
+
+        // The session matches, is forgotten, and a later miss logs again.
+        registry.report_window(window_report("w2", "/plain", true));
+        assert_eq!(misses(&registry), 0, "a match is not a miss");
+        assert!(registry.unregister_window("w2"));
+        assert_eq!(misses(&registry), 1, "the miss came back after a match");
+
+        // An ended-and-reaped session leaves no record behind.
+        registry.end("s", None, None);
+        assert_eq!(registry.lock_attribution_misses().len(), 1);
+        registry.lock_sessions().clear();
+        registry.list();
+        assert!(registry.lock_attribution_misses().is_empty());
+    }
+
+    #[test]
+    fn a_window_refresh_is_trace_and_a_change_is_debug() {
+        let registry = SessionsRegistry::new();
+        let logs = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+            registry.report_window(window_report("w1", "/p", true)); // registered
+            registry.report_window(window_report("w1", "/p", true)); // unchanged
+            registry.report_window(window_report("w1", "/p", true)); // unchanged
+            registry.report_window(window_report("w1", "/q", true)); // folders changed
+        });
+        assert_eq!(logs.matches("session_window_reported").count(), 2, "{logs}");
+        assert!(
+            logs.contains("registered") && logs.contains("embedding_changed"),
+            "{logs}"
+        );
+        let trace = crate::test_support::capture_at(tracing::Level::TRACE, || {
+            registry.report_window(window_report("w1", "/q", true));
+        });
+        assert!(trace.contains("outcome=\"refresh\""), "{trace}");
+    }
+
+    #[test]
+    fn a_heartbeat_only_sighting_is_trace_and_a_change_is_debug() {
+        let registry = SessionsRegistry::new();
+        let debug = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+            registry.observe(observe_request(
+                "hb",
+                SessionEvent::UserPromptSubmit,
+                Some("/p"),
+            ));
+            registry.observe(observe_request(
+                "hb",
+                SessionEvent::UserPromptSubmit,
+                Some("/p"),
+            ));
+            registry.observe(observe_request(
+                "hb",
+                SessionEvent::UserPromptSubmit,
+                Some("/p"),
+            ));
+        });
+        assert_eq!(debug.matches("session_observed").count(), 1, "{debug}");
+        assert!(!debug.contains("heartbeat_only"), "{debug}");
+        let trace = crate::test_support::capture_at(tracing::Level::TRACE, || {
+            registry.observe(observe_request(
+                "hb",
+                SessionEvent::UserPromptSubmit,
+                Some("/p"),
+            ));
+        });
+        assert!(trace.contains("heartbeat_only"), "{trace}");
     }
 
     fn observe_request(session_id: &str, event: SessionEvent, cwd: Option<&str>) -> ObserveRequest {

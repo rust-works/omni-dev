@@ -208,15 +208,29 @@ fn scan(root: &Path, state: &mut ScanState, now: SystemTime) -> Vec<Sighting> {
         }
     }
     let found = sightings.len();
-    tracing::debug!(
-        scanned,
-        sightings = found,
-        io_errors,
-        invalid_names,
-        inactive,
-        unchanged,
-        "session_transcript_scan"
-    );
+    // A scan that found nothing new and hit no error is the idle 5 s tick: at
+    // `debug` it wrote the same line forever (#2304).
+    if found == 0 && io_errors == 0 {
+        tracing::trace!(
+            scanned,
+            sightings = found,
+            io_errors,
+            invalid_names,
+            inactive,
+            unchanged,
+            "session_transcript_scan"
+        );
+    } else {
+        tracing::debug!(
+            scanned,
+            sightings = found,
+            io_errors,
+            invalid_names,
+            inactive,
+            unchanged,
+            "session_transcript_scan"
+        );
+    }
     sightings
 }
 
@@ -275,13 +289,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_transcript(dir.path(), "project", "session", b"hello");
         let mut state = ScanState::new();
-        let logs = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+        let logs = crate::test_support::capture_at(tracing::Level::TRACE, || {
             assert_eq!(scan(dir.path(), &mut state, SystemTime::now()).len(), 1);
             assert!(scan(dir.path(), &mut state, SystemTime::now()).is_empty());
         });
         assert_eq!(logs.matches("session_transcript_scan").count(), 2);
         assert!(logs.contains("scanned=1"));
         assert!(logs.contains("unchanged=1"));
+    }
+
+    #[test]
+    fn an_idle_scan_is_trace_only_and_a_scan_that_found_something_is_debug() {
+        let dir = tempfile::tempdir().unwrap();
+        write_transcript(dir.path(), "project", "session", b"hello");
+        let mut state = ScanState::new();
+        let logs = crate::test_support::capture_at(tracing::Level::DEBUG, || {
+            assert_eq!(scan(dir.path(), &mut state, SystemTime::now()).len(), 1);
+            // Idle ticks: nothing new, no error (#2304).
+            for _ in 0..5 {
+                assert!(scan(dir.path(), &mut state, SystemTime::now()).is_empty());
+            }
+        });
+        assert_eq!(logs.matches("session_transcript_scan").count(), 1, "{logs}");
+        assert!(logs.contains("sightings=1"), "{logs}");
     }
 
     #[test]

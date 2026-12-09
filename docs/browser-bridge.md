@@ -145,6 +145,19 @@ detached-spawn launcher appends there. Under a **systemd** user unit the daemon
 logs to the journal instead (`journalctl --user`), and no `daemon.log` is written
 on that path.
 
+**The file is capped** (#2304). Every 30 s the daemon checks `daemon.log`; once it
+is over 64 MiB it copies the last half of that to `daemon.log.1` (`0600`,
+replacing the previous one, starting at a whole line) and truncates the log in
+place, so the two files together stay under about 100 MiB however verbose the
+level. Truncating rather than renaming is what keeps the launchd-supplied
+descriptor writing to the live file. Set `daemon.log_max_size` in
+`~/.omni-dev/settings.json` to change it (a byte count or a string such as
+`"256mb"`; `0` removes the cap) and `omni-dev daemon restart`. The daemon trims
+only a file it is itself writing to (the same file as its stdout or stderr, opened
+for append), so a foreground run or a leftover log is left alone, and lines written
+in the instant between the copy and the truncate are lost. `daemon logs` reads
+the live file only; read `daemon.log.1` directly for what came before a trim.
+
 Read the file with:
 
 ```bash

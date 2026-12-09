@@ -30,6 +30,8 @@ pub mod client;
 #[cfg(unix)]
 pub mod lifecycle;
 #[cfg(unix)]
+pub mod log_cap;
+#[cfg(unix)]
 pub mod protocol;
 #[cfg(unix)]
 pub mod registry;
