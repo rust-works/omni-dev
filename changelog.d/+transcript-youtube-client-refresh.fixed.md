@@ -1,0 +1,1 @@
+- **YouTube transcript commands no longer use the `ANDROID_VR` client**: fetches were refused with `LOGIN_REQUIRED` ("Sign in to confirm you’re not a bot"). `/player` now identifies as the `VISIONOS` client, with the request shape `yt-dlp` uses for it. "Made for kids" videos remain unavailable.

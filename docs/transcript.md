@@ -90,7 +90,7 @@ no usable transcript leaves no anchor file and so gets no sidecar.
 
 Metadata is fetched with a single **WEB-client** `/player` call — un-gated, no
 `visitorData` bootstrap — which carries the `microformat` block (publish date,
-like count, category) that the `ANDROID_VR` transcript path lacks. Metadata
+like count, category) that the transcript path does not read. Metadata
 failures are tallied separately and never block or fail transcript syncing.
 
 A sidecar looks like:
@@ -397,16 +397,18 @@ Operators run it manually with
 
 ## YouTube refresh signals
 
-The YouTube source pins client constants that drift over months as
-YouTube tightens its bot-detection signals. When `/player` starts
-returning empty or refused responses for known-healthy videos, refresh:
+The YouTube source pins an InnerTube client (currently `VISIONOS`) whose
+values drift over months as YouTube tightens its bot-detection signals. It
+follows the client [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) uses when it
+runs no player JavaScript. When `/player` starts returning empty or refused
+responses for known-healthy videos, refresh the values below. "Made for kids"
+videos are the exception: the `VISIONOS` client cannot play them, so a refusal
+for one is expected.
 
-- [`CLIENT_VERSION`](../src/transcript/sources/youtube/innertube.rs) and
-  the matching version token in
-  [`USER_AGENT`](../src/transcript/sources/youtube.rs) — bump to the value
-  currently shipped by the Oculus YouTube app.
-- [`INNERTUBE_API_KEY`](../src/transcript/sources/youtube/innertube.rs) —
-  refresh if the ANDROID-family key starts being rejected.
+- The client constants and `USER_AGENT` in
+  [`innertube.rs`](../src/transcript/sources/youtube/innertube.rs) — compare
+  them with `yt-dlp`'s `_DEFAULT_JSLESS_CLIENTS` and `INNERTUBE_CLIENTS`. A
+  client can stop working altogether, so a version bump may not be enough.
 - The `visitorData` regex in
   [`watch_page.rs`](../src/transcript/sources/youtube/watch_page.rs) — if
   the watch-page `ytcfg.set` block changes shape, the bootstrap will
@@ -420,7 +422,7 @@ The metadata sidecar path (`sync`) reads a different surface again: the
 **WEB-client** `/player` response and its `microformat.playerMicroformatRenderer`
 block, parsed in
 [`metadata.rs`](../src/transcript/sources/youtube/metadata.rs). This shape can
-drift independently of the `ANDROID_VR` constants above. If sidecars start
+drift independently of the client constants above. If sidecars start
 coming back empty or [`metadata::parse`] begins failing for known-healthy
 videos, re-check the field paths there (`publishDate`, `likeCount`, the
 `microformat` nesting) against a live WEB response — count fields in particular

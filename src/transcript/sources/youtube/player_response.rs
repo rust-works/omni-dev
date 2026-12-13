@@ -99,8 +99,8 @@ pub struct CaptionTrack {
 ///
 /// `{ "simpleText": "..." }` for short labels, or
 /// `{ "runs": [{ "text": "..." }, ...] }` for fields that mix runs of
-/// styled text. The shape varies by client and by field; modern
-/// `ANDROID_VR` `/player` responses typically use `runs` for caption
+/// styled text. The shape varies by client and by field;
+/// `ANDROID_VR` `/player` responses used `runs` for caption
 /// track names. Either is accepted; [`Self::text`] returns the
 /// concatenation.
 #[derive(Clone, Debug, Deserialize)]
@@ -641,7 +641,7 @@ mod tests {
 
     #[test]
     fn fetch_url_replaces_existing_fmt_param() {
-        // Real ANDROID_VR /player responses ship caption URLs with an
+        // `ANDROID_VR` /player responses shipped caption URLs with an
         // embedded `fmt=srv3` (legacy XML). A naive append would leave
         // both `fmt` params; YouTube honours the first and serves SRV3,
         // which the json3 parser rejects. Pin the replacement contract.
@@ -767,7 +767,7 @@ mod tests {
 
     #[test]
     fn localized_text_deserialises_runs_shape() {
-        // Real-world ANDROID_VR /player responses use this shape for
+        // Real-world `ANDROID_VR` /player responses used this shape for
         // caption-track names; the previous struct-only deserialiser
         // failed with `missing field simpleText` on these payloads.
         let json = r#"{ "runs": [{ "text": "English (auto-generated)" }] }"#;

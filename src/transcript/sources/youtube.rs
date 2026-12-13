@@ -2,7 +2,7 @@
 //!
 //! Wires the offline parsers ([`url`], [`player_response`], [`timedtext`])
 //! into a concrete [`TranscriptSource`] backed by an HTTP client. The
-//! request shape is pinned to the `ANDROID_VR` InnerTube client (see
+//! request shape is pinned to the `VISIONOS` InnerTube client (see
 //! [`innertube`]); a `visitorData` token is scraped from the watch page
 //! on first use ([`watch_page`]) and cached for the lifetime of the
 //! [`Youtube`] instance.
@@ -40,16 +40,9 @@ const DEFAULT_BASE_URL: &str = "https://www.youtube.com";
 /// HTTP request timeout (30 s).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// User-Agent advertised to YouTube on InnerTube `/player` calls. Must
-/// match the `clientName` / `clientVersion` constants in [`innertube`] —
-/// YouTube cross-checks UA against `clientName` as part of bot detection
-/// and a mismatch is one of the flagged signals. The trailing `gzip`
-/// token isn't decorative; that's what the real Quest YouTube app emits.
-///
-/// The watch-page bootstrap in [`watch_page`] uses a separate
-/// browser-shaped UA — it scrapes a public HTML page, not InnerTube.
-const USER_AGENT: &str = "com.google.android.apps.youtube.vr.oculus/1.62.27 \
-     (Linux; U; Android 12; Quest 3) gzip";
+/// Re-exported from [`innertube::USER_AGENT`] so the HTTP `User-Agent` header
+/// and `context.client.userAgent` always share the same value.
+pub(crate) use innertube::USER_AGENT;
 
 /// Whether `input` is recognised as a YouTube locator (URL or bare ID).
 ///
@@ -109,7 +102,7 @@ pub struct Youtube {
 
 impl Youtube {
     /// Construct a YouTube source with default HTTP settings (30 s timeout,
-    /// ANDROID_VR User-Agent) targeting the public YouTube origin.
+    /// VISIONOS User-Agent) targeting the public YouTube origin.
     pub fn new() -> Result<Self> {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
@@ -192,7 +185,7 @@ impl Youtube {
     /// Independent of the transcript path: it uses the un-gated WEB client
     /// (see [`innertube::fetch_player_response_web`]) and needs **no
     /// `visitorData` bootstrap**, so already-synced videos can be backfilled
-    /// or refreshed without touching the bot-gated `ANDROID_VR` path.
+    /// or refreshed without touching the bot-gated `VISIONOS` path.
     /// `fetched_at` is stamped at fetch time (UTC, second precision).
     pub async fn fetch_video_metadata(&self, video_id: &str) -> Result<VideoMetadata> {
         let raw =
@@ -565,7 +558,17 @@ mod tests {
         Mock::given(method("POST"))
             .and(path(innertube::PLAYER_PATH))
             .respond_with(move |req: &wiremock::Request| {
+                let ua = req
+                    .headers
+                    .get("user-agent")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                assert_eq!(ua, USER_AGENT);
                 let parsed: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(
+                    parsed["context"]["client"]["userAgent"],
+                    Value::String(USER_AGENT.to_string()),
+                );
                 assert_eq!(
                     parsed["context"]["client"]["visitorData"],
                     Value::String(EXPECTED_TOKEN.to_string()),
