@@ -2,7 +2,7 @@
 //! and its projection to the [`VideoMetadata`] domain struct written to
 //! `<out>/<channel-id>/<video-id>.meta.yaml`.
 //!
-//! The transcript path pins the `ANDROID_VR` client (see [`super::innertube`]),
+//! The transcript path pins the `VISIONOS` client (see [`super::innertube`]),
 //! whose `/player` response carries `videoDetails` but **no `microformat`** —
 //! so it lacks publish date, like count, and category. A plain WEB-client
 //! `/player` call (un-gated, no `visitorData`) supplies both `videoDetails`
@@ -11,7 +11,7 @@
 //!
 //! ## Refresh signal
 //!
-//! The WEB `microformat` shape can drift independently of the `ANDROID_VR`
+//! The WEB `microformat` shape can drift independently of the `VISIONOS`
 //! constants. If [`parse`] starts failing or returning empty metadata for
 //! known-healthy videos, the field paths below (`publishDate`, `likeCount`,
 //! `microformat.playerMicroformatRenderer`, …) are the place to re-check.

@@ -1,16 +1,15 @@
 //! Watch-page bootstrap: scrapes `INNERTUBE_CONTEXT.client.visitorData`
 //! from a YouTube `/watch` HTML response.
 //!
-//! YouTube's anti-bot gating is keyed off whether the requesting session
-//! carries a `visitorData` token, *not* the user-facing `clientName`.
+//! YouTube's anti-bot gating needs both a `visitorData` token and a client it
+//! still accepts (see [`super::innertube`]); either one alone can be refused.
 //! Procedure: GET any `/watch?v=<stable-id>` page, regex out the
 //! `"visitorData":"..."` substring from the inline `ytcfg.set({...})`
 //! script block, and forward it on subsequent InnerTube `/player` POSTs
 //! as a sibling of `clientName` under `context.client`.
 //!
-//! Requests carrying the token are treated as continuation requests from
-//! a "real" session and bypass the bot challenge that otherwise refuses
-//! every client variant with `LOGIN_REQUIRED`, `UNPLAYABLE`, etc.
+//! Without the token, `/player` calls are refused with `LOGIN_REQUIRED`,
+//! `UNPLAYABLE`, etc.
 //!
 //! The token is per-process and rotates server-side; one scrape per
 //! [`super::Youtube`] instance is sufficient (callers cache via
@@ -35,7 +34,7 @@ const BOOTSTRAP_VIDEO_ID: &str = "dQw4w9WgXcQ";
 /// `INNERTUBE_CONTEXT` block. Browser-shaped UA is required.
 ///
 /// Distinct from [`super::USER_AGENT`], which the InnerTube `/player`
-/// POSTs use — that one must match `clientName: ANDROID_VR`.
+/// POSTs use — that one must match `clientName: VISIONOS`.
 ///
 /// Also reused by [`super::channel`] when scraping a channel page for its
 /// `channelId` — same browser-vs-bot reasoning applies there.
@@ -165,7 +164,7 @@ mod tests {
     async fn fetch_sends_browser_user_agent() {
         // The watch page omits INNERTUBE_CONTEXT for non-browser UAs,
         // so the bootstrap UA must be the desktop string — not the
-        // ANDROID_VR UA used by the InnerTube call. Capture inbound
+        // `VISIONOS` UA used by the InnerTube call. Capture inbound
         // request and assert directly so a UA mismatch surfaces as a
         // clear assertion rather than a 404 from a non-matching mock.
         let server = MockServer::start().await;

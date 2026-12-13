@@ -929,7 +929,7 @@ mod tests {
         (server, yt)
     }
 
-    /// Mount the `/player` endpoint as two client-keyed mocks: the `ANDROID_VR`
+    /// Mount the `/player` endpoint as two client-keyed mocks: the `VISIONOS`
     /// transcript call gets the basic caption fixture; the `WEB` metadata call
     /// gets the rich microformat fixture. The matchers are mutually exclusive
     /// (`clientName`), so each request resolves to exactly one. Lets metadata
@@ -938,7 +938,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/youtubei/v1/player"))
             .and(body_partial_json(
-                serde_json::json!({ "context": { "client": { "clientName": "ANDROID_VR" } } }),
+                serde_json::json!({ "context": { "client": { "clientName": "VISIONOS" } } }),
             ))
             .respond_with(
                 ResponseTemplate::new(200).set_body_string(player_response_for(&server.uri())),
@@ -1269,14 +1269,14 @@ mod tests {
 
     #[tokio::test]
     async fn run_metadata_failure_does_not_block_transcripts() {
-        // Transcript path healthy (ANDROID_VR), metadata call (WEB) 500s.
+        // Transcript path healthy (VISIONOS), metadata call (WEB) 500s.
         let server = MockServer::start().await;
         mount_rss(&server).await;
         mount_watch(&server).await;
         Mock::given(method("POST"))
             .and(path("/youtubei/v1/player"))
             .and(body_partial_json(
-                serde_json::json!({ "context": { "client": { "clientName": "ANDROID_VR" } } }),
+                serde_json::json!({ "context": { "client": { "clientName": "VISIONOS" } } }),
             ))
             .respond_with(
                 ResponseTemplate::new(200).set_body_string(player_response_for(&server.uri())),
