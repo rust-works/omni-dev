@@ -223,7 +223,7 @@ impl TwiddleCommand {
                 &mut amendments,
                 self.auto_apply,
                 std::io::stdin().is_terminal(),
-                &mut std::io::BufReader::new(std::io::stdin()),
+                &mut super::stdin_reader(),
             )?;
         }
 
@@ -249,7 +249,7 @@ impl TwiddleCommand {
                         &amendments_file,
                         &amendments,
                         std::io::stdin().is_terminal(),
-                        &mut std::io::BufReader::new(std::io::stdin()),
+                        &mut super::stdin_reader(),
                     )?
                 {
                     println!("❌ Amendment cancelled by user");
@@ -504,7 +504,7 @@ impl TwiddleCommand {
                 fresh,
                 &mut successes,
                 std::io::stdin().is_terminal(),
-                &mut std::io::BufReader::new(std::io::stdin()),
+                &mut super::stdin_reader(),
             )
             .await?;
         } else if !failed_indices.is_empty() {
@@ -552,7 +552,7 @@ impl TwiddleCommand {
                 &mut all_amendments,
                 self.auto_apply,
                 std::io::stdin().is_terminal(),
-                &mut std::io::BufReader::new(std::io::stdin()),
+                &mut super::stdin_reader(),
             )?;
         }
 
@@ -581,7 +581,7 @@ impl TwiddleCommand {
                         &amendments_file,
                         &all_amendments,
                         std::io::stdin().is_terminal(),
-                        &mut std::io::BufReader::new(std::io::stdin()),
+                        &mut super::stdin_reader(),
                     )?
                 {
                     println!("❌ Amendment cancelled by user");
@@ -1096,7 +1096,7 @@ impl TwiddleCommand {
                     &amendments_file,
                     &amendment_file,
                     std::io::stdin().is_terminal(),
-                    &mut std::io::BufReader::new(std::io::stdin()),
+                    &mut super::stdin_reader(),
                 )?
             {
                 println!("❌ Amendment cancelled by user");
@@ -1478,7 +1478,7 @@ impl TwiddleCommand {
                     guidelines,
                     valid_scopes,
                     &mut successes,
-                    &mut std::io::BufReader::new(std::io::stdin()),
+                    &mut super::stdin_reader(),
                 )
                 .await?;
             } else {

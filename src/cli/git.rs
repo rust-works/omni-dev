@@ -26,6 +26,16 @@ use std::path::Path;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+/// Returns the reader for interactive prompts.
+///
+/// Clippy suggests `Stdin::lock`, but `StdinLock` is not `Send` and these
+/// readers are held across `.await`.
+// `unknown_lints`: toolchains before 1.101 do not know `bufreader_stdin`.
+#[allow(unknown_lints, clippy::bufreader_stdin)]
+pub(crate) fn stdin_reader() -> std::io::BufReader<std::io::Stdin> {
+    std::io::BufReader::new(std::io::stdin())
+}
+
 /// Reads one line of interactive input from `reader`.
 ///
 /// Returns `Some(line)` on success, or `None` when the reader reaches EOF

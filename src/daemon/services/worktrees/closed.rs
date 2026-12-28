@@ -323,9 +323,7 @@ fn branch_checked_out_at(repo: &Repository, branch: &str) -> Option<PathBuf> {
         .flatten() // Result<Option<&str>, _> → Option<&str> (drop per-name errors)
         .flatten() // Option<&str> → &str (drop non-UTF-8 names)
         .filter_map(|name| repo.find_worktree(name).ok())
-        .find(|wt| {
-            Repository::open_from_worktree(wt).is_ok_and(|r| on_branch(&r))
-        })
+        .find(|wt| Repository::open_from_worktree(wt).is_ok_and(|r| on_branch(&r)))
         .map(|wt| wt.path().to_path_buf())
 }
 

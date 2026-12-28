@@ -10,7 +10,11 @@ all-features = true
 db-urls = ["https://github.com/rustsec/advisory-db"]
 unmaintained = "workspace"
 yanked = "warn"
-ignore = []
+ignore = [
+    # Unsound only in `DiffBinaryFile::data()`, which omni-dev never calls. The
+    # fix is git2 0.22, which moves to libgit2 2.0; drop this with that upgrade.
+    "RUSTSEC-2026-0706",
+]
 
 # ── Licenses ──────────────────────────────────────────────────────────
 [licenses]
