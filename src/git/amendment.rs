@@ -314,7 +314,8 @@ impl AmendmentHandler {
         );
 
         // Execute rebase with custom sequence editor
-        let rebase_result = self.git_command()
+        let rebase_result = self
+            .git_command()
             .args(["rebase", "-i", &base_commit])
             .env(
                 "GIT_SEQUENCE_EDITOR",

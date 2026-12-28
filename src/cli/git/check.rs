@@ -190,7 +190,7 @@ impl CheckCommand {
                     repo_root,
                     amendments,
                     std::io::stdin().is_terminal(),
-                    &mut std::io::BufReader::new(std::io::stdin()),
+                    &mut super::stdin_reader(),
                 )?
             {
                 // Amendments applied — exit successfully
@@ -545,7 +545,7 @@ impl CheckCommand {
                 guidelines,
                 valid_scopes,
                 &mut successes,
-                &mut std::io::BufReader::new(std::io::stdin()),
+                &mut super::stdin_reader(),
             )
             .await?;
         } else if !failed_indices.is_empty() {
